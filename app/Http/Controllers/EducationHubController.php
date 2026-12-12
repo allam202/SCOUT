@@ -28,6 +28,7 @@ use App\Services\AuditService;
 use App\Services\AuthorizationScopeService;
 use App\Services\EducationAndPlanningService;
 use App\Services\FeatureRegistryService;
+use App\Services\QrCodeService;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -566,7 +567,7 @@ class EducationHubController extends Controller
         return back()->with('status', "تم إلغاء الشهادة السابقة وإصدار بديلة برقم ({$newCert->reference_code}).");
     }
 
-    public function printCard(Request $request, ScoutCard $card): View
+    public function printCard(Request $request, ScoutCard $card, QrCodeService $qr): View
     {
         if (! $this->features->isEnabled('M04')) {
             abort(403, 'ميزة البطاقات الكشفية معطلة.');
@@ -575,21 +576,11 @@ class EducationHubController extends Controller
         $card->load('person.currentMembership.unit.stage');
         $person = $card->person;
 
-        // Deterministic 21x21 visual QR-style matrix built cleanly from card->qr_token hash (no private health/family data)
-        $seed = hash('sha256', $card->qr_token, true);
-        $matrix = [];
-        for ($r = 0; $r < 11; $r++) {
-            for ($c = 0; $c < 11; $c++) {
-                $byte = ord($seed[($r * 11 + $c) % 32]);
-                $matrix[$r][$c] = ($byte >> (($r + $c) % 8)) & 1;
-            }
-        }
-
         return view('cards.print', [
             'card' => $card,
             'person' => $person,
             'membership' => $person->currentMembership,
-            'matrix' => $matrix,
+            'qrDataUri' => str_starts_with($card->qr_token, 'NFC-ONLY-') ? null : $qr->toSvgDataUri($card->qr_token, 6),
         ]);
     }
 }

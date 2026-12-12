@@ -38,29 +38,85 @@
     <div class="bento">
         @if($session)
             <section class="s7 card space-y-4">
+                @if(session('lost_card_alarm'))
+                    <div class="p-3 rounded-2xl bg-red-600 text-white border border-red-700 font-bold text-xs animate-pulse">
+                        🚨 تنبيه أمني عاجل: {{ session('lost_card_alarm') }}
+                    </div>
+                @endif
+
                 <div class="flex items-center justify-between flex-wrap gap-2">
-                    <h2 class="text-lg font-bold">الحضور المتعدد (يدوي / QR / NFC / رمز مؤقت / عريف)</h2>
+                    <h2 class="text-lg font-bold">الحضور المتعدد والماسح الحي (يدوي / QR / NFC / رمز مؤقت / عريف)</h2>
                     @if($session->temp_code)
                         <span class="badge accent mono-id">رمز الحضور المؤقت (M10): {{ $session->temp_code }}</span>
                     @endif
                 </div>
 
                 @if($session->status === 'open')
+                    {{-- Live Camera QR + Android Chrome Web NFC + USB HID Scanner Console --}}
+                    <div
+                        class="pcard space-y-3 text-xs"
+                        data-scanner-root
+                        data-scanner-mode="attendance"
+                        data-attendance-url="{{ route('leader.attendance.record', $session) }}"
+                        data-decode-url="{{ route('cards.decode-qr') }}"
+                    >
+                        <div class="flex items-center justify-between flex-wrap gap-2">
+                            <strong class="text-sm">ماسح الحضور الحي المباشر (QR بالكاميرا / NFC / قارئ USB)</strong>
+                            <div class="flex flex-wrap gap-1.5">
+                                @if($features->isEnabled('M08', $unitId))
+                                    <button type="button" data-qr-scanner-btn class="btn accent sm">📷 تشغيل كاميرا QR</button>
+                                @endif
+                                @if($features->isEnabled('M09', $unitId))
+                                    <button type="button" data-nfc-scanner-btn class="btn dark sm">📡 مسح NFC (Chrome Android)</button>
+                                @endif
+                            </div>
+                        </div>
+
+                        <div data-video-wrap hidden class="p-3 rounded-2xl bg-black/85 text-white space-y-2 text-center">
+                            <video class="mx-auto rounded-xl max-h-56 w-auto" playsinline muted></video>
+                            <button type="button" data-qr-stop-btn class="btn danger sm">إيقاف الكاميرا</button>
+                        </div>
+
+                        <div class="grid grid-cols-1 sm:grid-cols-4 gap-2">
+                            <select data-hid-method class="glass-input">
+                                @if($features->isEnabled('M08', $unitId))<option value="qr">قراءة QR (كاميرا/USB)</option>@endif
+                                @if($features->isEnabled('M09', $unitId))<option value="nfc">قراءة NFC</option>@endif
+                            </select>
+                            <select data-scan-direction class="glass-input">
+                                <option value="in">دخول</option>
+                                <option value="out">انصراف</option>
+                            </select>
+                            <input
+                                type="text"
+                                data-hid-input
+                                placeholder="وجّه قارئ USB هنا أو الصق رمز البطاقة واضغط Enter..."
+                                class="glass-input mono-id sm:col-span-2"
+                            >
+                        </div>
+                        <div class="flex justify-end">
+                            <button type="button" data-hid-submit class="btn glass sm">تسجيل القراءة الآن</button>
+                        </div>
+
+                        <div data-scanner-status hidden></div>
+                        <div data-scan-log class="space-y-1.5 max-h-40 overflow-y-auto"></div>
+                    </div>
+
+                    {{-- Traditional / Manual / Patrol / Temp Code Submission --}}
                     <form method="POST" action="{{ route('leader.attendance.record', $session) }}" class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                         @csrf
                         <div class="field">
-                            <label class="block font-bold mb-1">وسيلة التسجيل</label>
-                            <select name="method">
+                            <label class="block font-bold mb-1">وسيلة التسجيل اليدوي / البديل</label>
+                            <select name="method" class="glass-input">
                                 @if($features->isEnabled('M07', $unitId))<option value="manual">يدوي من القائد (M07)</option>@endif
-                                @if($features->isEnabled('M08', $unitId))<option value="qr">مسح رمز بطاقة QR (M08)</option>@endif
-                                @if($features->isEnabled('M09', $unitId))<option value="nfc">تمرير بطاقة NFC (M09)</option>@endif
+                                @if($features->isEnabled('M08', $unitId))<option value="qr">إدخال رمز QR (M08)</option>@endif
+                                @if($features->isEnabled('M09', $unitId))<option value="nfc">إدخال معرّف NFC (M09)</option>@endif
                                 @if($features->isEnabled('M10', $unitId))<option value="temp_code">الرمز المؤقت (M10)</option>@endif
-                                <option value="patrol_leader">حصر عريف الطليعة</option>
+                                <option value="patrol_bulk">حصر عريف الطليعة</option>
                             </select>
                         </div>
                         <div class="field">
                             <label class="block font-bold mb-1">الفرد (للتسجيل اليدوي / العريف)</label>
-                            <select name="person_id">
+                            <select name="person_id" class="glass-input">
                                 <option value="">— اختياري عند المسح ببطاقة —</option>
                                 @foreach($rosterMembers as $m)
                                     <option value="{{ $m->id }}">{{ $m->full_name_ar }}</option>
@@ -68,32 +124,95 @@
                             </select>
                         </div>
                         <div class="field">
-                            <label class="block font-bold mb-1">رمز QR أو NFC UID (عند المسح)</label>
-                            <input type="text" name="card_identifier" placeholder="QR token أو NFC UID">
+                            <label class="block font-bold mb-1">رمز QR أو NFC UID (عند الإدخال النصي)</label>
+                            <input type="text" name="card_identifier" placeholder="QR token أو NFC UID" class="glass-input mono-id">
                         </div>
                         <div class="field">
                             <label class="block font-bold mb-1">الرمز المؤقت أو الاتجاه</label>
                             <div class="flex gap-2">
-                                <input type="text" name="temp_code" placeholder="الرمز المؤقت">
-                                <select name="direction" class="w-24"><option value="in">دخول</option><option value="out">انصراف</option></select>
+                                <input type="text" name="temp_code" placeholder="الرمز المؤقت" class="glass-input mono-id">
+                                <select name="direction" class="glass-input w-24"><option value="in">دخول</option><option value="out">انصراف</option></select>
                             </div>
                         </div>
                         <div class="sm:col-span-2">
                             <button type="submit" class="btn accent w-full">تثبيت حركة الحضور</button>
                         </div>
                     </form>
+
+                    {{-- Bulk Controls for All Remaining Unresolved Members --}}
+                    @php
+                        $unresolvedCount = $session->records->filter(fn ($r) => $r->expected && ($r->status->value ?? $r->status) === 'unresolved')->count();
+                    @endphp
+                    <div class="pcard space-y-2.5 text-xs">
+                        <div class="flex items-center justify-between flex-wrap gap-2">
+                            <strong>تحديد حالة جميع المتبقين غير المحسومين ({{ $unresolvedCount }} عضو)</strong>
+                            <div class="flex flex-wrap gap-1.5">
+                                <form method="POST" action="{{ route('leader.attendance.mark-remaining', $session) }}">
+                                    @csrf
+                                    <input type="hidden" name="status" value="absent_unexcused">
+                                    <input type="hidden" name="reason" value="تحديد جميع المتبقين غائبين بدون عذر">
+                                    <button type="submit" class="btn danger sm">تحديد كل المتبقين غائبين بدون عذر</button>
+                                </form>
+                                <form method="POST" action="{{ route('leader.attendance.mark-remaining', $session) }}">
+                                    @csrf
+                                    <input type="hidden" name="status" value="present_on_time">
+                                    <input type="hidden" name="reason" value="تحضير جميع المتبقين">
+                                    <button type="submit" class="btn accent sm">تحديد كل المتبقين حاضرين</button>
+                                </form>
+                                <form method="POST" action="{{ route('leader.attendance.mark-remaining', $session) }}">
+                                    @csrf
+                                    <input type="hidden" name="status" value="exempt">
+                                    <input type="hidden" name="reason" value="إعفاء جماعي للمتبقين">
+                                    <button type="submit" class="btn glass sm">تحديد كل المتبقين معفيين</button>
+                                </form>
+                            </div>
+                        </div>
+                        <form method="POST" action="{{ route('leader.attendance.mark-remaining', $session) }}" class="flex flex-wrap gap-2 items-center">
+                            @csrf
+                            <input type="hidden" name="status" value="absent_excused">
+                            <input type="text" name="reason" placeholder="سبب العذر الجماعي للمتبقين (مثلاً: ارتباط دراسي / ظرف مناخي)..." class="glass-input flex-1" required>
+                            <button type="submit" class="btn glass sm">تحديد كل المتبقين غائبين بعذر</button>
+                        </form>
+                    </div>
                 @endif
 
                 <div class="glass-table-wrap">
                     <table class="glass-table text-xs">
-                        <thead><tr><th>العضو</th><th>الحالة</th><th>الوسيلة / الدخول</th><th>تصحيح مسبب (§38)</th></tr></thead>
+                        <thead><tr><th>العضو</th><th>الحالة</th><th>الوسيلة / الدخول</th><th>إجراء سريع وتصحيح مسبب (§38)</th></tr></thead>
                         <tbody>
                             @foreach($session->records as $rec)
                                 <tr>
                                     <td><strong>{{ $rec->person?->full_name_ar }}</strong></td>
-                                    <td><span class="status {{ in_array($rec->status->value, ['present_on_time', 'absent_excused', 'exempt'], true) ? 'on' : ($rec->status->value === 'late' ? 'warn' : 'late') }}">{{ $rec->status->label() }}</span></td>
-                                    <td class="tabular">{{ $rec->check_in_method ?? '—' }} · {{ $rec->checked_in_at?->format('H:i') ?? '—' }}</td>
                                     <td>
+                                        <span
+                                            data-member-status="{{ $rec->person_id }}"
+                                            class="status {{ in_array($rec->status->value, ['present_on_time', 'absent_excused', 'exempt'], true) ? 'on' : ($rec->status->value === 'late' ? 'warn' : 'late') }}"
+                                        >
+                                            {{ $rec->status->label() }}
+                                        </span>
+                                    </td>
+                                    <td class="tabular">{{ $rec->check_in_method ?? '—' }} · {{ $rec->checked_in_at?->format('H:i') ?? '—' }}</td>
+                                    <td class="space-y-1.5">
+                                        <div class="flex flex-wrap gap-1">
+                                            <form method="POST" action="{{ route('leader.attendance.correct', $rec) }}">
+                                                @csrf
+                                                <input type="hidden" name="status" value="present_on_time">
+                                                <input type="hidden" name="reason" value="تحضير يدوي سريع">
+                                                <button type="submit" class="btn accent sm">حاضر</button>
+                                            </form>
+                                            <form method="POST" action="{{ route('leader.attendance.correct', $rec) }}">
+                                                @csrf
+                                                <input type="hidden" name="status" value="absent_excused">
+                                                <input type="hidden" name="reason" value="غائب بعذر مقبول من القائد">
+                                                <button type="submit" class="btn glass sm">غائب بعذر</button>
+                                            </form>
+                                            <form method="POST" action="{{ route('leader.attendance.correct', $rec) }}">
+                                                @csrf
+                                                <input type="hidden" name="status" value="absent_unexcused">
+                                                <input type="hidden" name="reason" value="غائب بدون عذر">
+                                                <button type="submit" class="btn danger sm">غائب</button>
+                                            </form>
+                                        </div>
                                         <form method="POST" action="{{ route('leader.attendance.correct', $rec) }}" class="flex gap-1">
                                             @csrf
                                             <select name="status" class="glass-input !py-1 w-28">
@@ -102,9 +221,10 @@
                                                 <option value="absent_excused">غائب بعذر</option>
                                                 <option value="absent_unexcused">غائب بدون عذر</option>
                                                 <option value="left_early">غادر مبكراً</option>
+                                                <option value="exempt">معفى</option>
                                             </select>
-                                            <input type="text" name="reason" placeholder="السبب" class="glass-input !py-1 w-24" required>
-                                            <button type="submit" class="btn glass sm">تصحيح</button>
+                                            <input type="text" name="reason" placeholder="اكتب العذر أو السبب..." class="glass-input !py-1 w-28" required>
+                                            <button type="submit" class="btn glass sm">اعتماد</button>
                                         </form>
                                     </td>
                                 </tr>

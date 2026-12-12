@@ -19,6 +19,7 @@
                 <x-glass.hanging-card
                     :person="$person"
                     :card="$card"
+                    :qrDataUri="$cardQrDataUri ?? null"
                     :unitName="$membership?->unit?->name_ar ?? '—'"
                     :stageName="$membership?->unit?->stage?->name_ar ?? '—'"
                     :roleTitle="$user->hasRole('patrol_leader') ? 'عريف طليعة' : 'عضو كشفي'" />

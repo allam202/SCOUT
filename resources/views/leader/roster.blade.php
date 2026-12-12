@@ -23,44 +23,95 @@
                         @foreach($memberships as $ms)
                             @php
                                 $person = $ms->person;
-                                $activeCard = $person?->scoutCards->filter(fn ($c) => ($c->status->value ?? $c->status) === 'active')->first();
+                                $cards = $person?->scoutCards->sortByDesc('id') ?? collect();
+                                $activeCard = $cards->filter(fn ($c) => ($c->status->value ?? $c->status) === 'active')->first();
                                 $health = $person?->healthRecord;
                             @endphp
                             @if($person)
                                 <tr>
-                                    <td><strong>{{ $person->full_name_ar }}</strong> <small class="mono-id">{{ $person->membership_number }}</small></td>
+                                    <td>
+                                        <a href="{{ route('management.people.show', $person) }}" class="font-bold hover:underline">{{ $person->full_name_ar }}</a>
+                                        <small class="mono-id block text-[var(--muted)]">{{ $person->membership_number }}</small>
+                                    </td>
                                     <td>{{ $ms->unit?->name_ar }} · {{ $ms->smallTeam?->name_ar ?? '—' }}</td>
                                     <td>
-                                        @if($activeCard)
-                                            <div class="space-y-1">
-                                                <span class="status on mono-id">{{ $activeCard->card_number }}</span>
-                                                <a href="{{ route('cards.print', $activeCard) }}" target="_blank" class="block text-[11px] underline">طباعة البطاقة</a>
+                                        @if($cards->isNotEmpty())
+                                            <div class="space-y-2">
+                                                @foreach($cards as $c)
+                                                    @php
+                                                        $st = $c->status->value ?? $c->status;
+                                                        $stClass = $st === 'active' ? 'on' : ($st === 'lost' ? 'late' : 'warn');
+                                                        $stLabel = $st === 'active' ? 'نشطة' : ($st === 'lost' ? 'مفقودة' : ($st === 'suspended' ? 'معطلة مؤقتاً' : 'ملغاة'));
+                                                    @endphp
+                                                    <div class="pcard !p-2 space-y-1.5">
+                                                        <div class="flex items-center gap-2 flex-wrap">
+                                                            @if(isset($cardQrImages[$c->id]))
+                                                                <img src="{{ $cardQrImages[$c->id] }}" alt="QR" class="w-10 h-10 rounded-lg bg-white p-0.5 border border-black/10 shrink-0">
+                                                            @endif
+                                                            <div class="min-w-0">
+                                                                <span class="status {{ $stClass }} mono-id">{{ $c->card_number }} ({{ $stLabel }})</span>
+                                                                <div class="text-[10px] text-[var(--muted)] mono-id truncate">
+                                                                    @if(! str_starts_with($c->qr_token, 'NFC-ONLY-')) QR @endif
+                                                                    @if($c->nfc_uid) · NFC: {{ $c->nfc_uid }} @endif
+                                                                </div>
+                                                            </div>
+                                                        </div>
+                                                        <div class="flex flex-wrap gap-1">
+                                                            <a href="{{ route('cards.print', $c) }}" target="_blank" class="btn glass sm">طباعة</a>
+                                                            @if($features->isEnabled('M04', $ms->unit_id))
+                                                                @if($st === 'active')
+                                                                    <form method="POST" action="{{ route('cards.suspend-manage', $c) }}">
+                                                                        @csrf
+                                                                        <input type="hidden" name="status" value="suspended">
+                                                                        <input type="hidden" name="reason" value="تعطيل مؤقت من سجل الوحدة">
+                                                                        <button type="submit" class="btn glass sm">تعطيل مؤقت</button>
+                                                                    </form>
+                                                                    <form method="POST" action="{{ route('cards.suspend-manage', $c) }}">
+                                                                        @csrf
+                                                                        <input type="hidden" name="status" value="lost">
+                                                                        <input type="hidden" name="reason" value="بلاغ بطاقة مفقودة">
+                                                                        <button type="submit" class="btn danger sm">بلاغ فقدان</button>
+                                                                    </form>
+                                                                @else
+                                                                    <form method="POST" action="{{ route('cards.reactivate', $c) }}">
+                                                                        @csrf
+                                                                        <button type="submit" class="btn accent sm">إعادة تنشيط</button>
+                                                                    </form>
+                                                                @endif
+                                                                <form method="POST" action="{{ route('cards.destroy', $c) }}" onsubmit="return confirm('هل أنت متأكد من حذف هذه البطاقة نهائياً؟')">
+                                                                    @csrf
+                                                                    @method('DELETE')
+                                                                    <button type="submit" class="btn danger sm">حذف</button>
+                                                                </form>
+                                                            @endif
+                                                        </div>
+                                                    </div>
+                                                @endforeach
                                             </div>
                                         @else
-                                            <span class="status away">بدون بطاقة نشطة</span>
+                                            <span class="status away">بدون بطاقات مسجلة</span>
                                         @endif
                                     </td>
-                                    <td class="space-y-1">
+                                    <td class="space-y-1.5">
                                         @if($features->isEnabled('M04', $ms->unit_id))
-                                            <form method="POST" action="{{ route('leader.cards.issue', $person) }}" class="flex gap-1">
+                                            <form method="POST" action="{{ route('cards.issue-person', $person) }}" class="flex flex-wrap gap-1 items-center">
                                                 @csrf
+                                                <select name="mode" class="glass-input !py-1 !px-2 w-24">
+                                                    <option value="both">QR+NFC</option>
+                                                    <option value="qr">QR فقط</option>
+                                                    <option value="nfc">NFC فقط</option>
+                                                </select>
                                                 <select name="template_style" class="glass-input !py-1 !px-2 w-24">
                                                     <option value="obsidian">سبج</option>
                                                     <option value="holo">هولو</option>
                                                     <option value="cyber">سيبر</option>
                                                     <option value="titanium">تيتانيوم</option>
                                                 </select>
-                                                <input type="text" name="nfc_uid" placeholder="NFC UID" class="glass-input !py-1 !px-2 w-24">
-                                                <button type="submit" class="btn accent sm">إصدار بطاقة</button>
+                                                <input type="text" name="nfc_uid" placeholder="NFC UID" class="glass-input !py-1 !px-2 w-24 mono-id">
+                                                <input type="hidden" name="replace_existing" value="0">
+                                                <button type="submit" class="btn accent sm">إضافة بطاقة</button>
                                             </form>
-                                            @if($activeCard)
-                                                <form method="POST" action="{{ route('leader.cards.suspend', $activeCard) }}" class="flex gap-1">
-                                                    @csrf
-                                                    <input type="hidden" name="status" value="lost">
-                                                    <input type="hidden" name="reason" value="بلاغ فقدان/تعليق">
-                                                    <button type="submit" class="btn danger sm">بلاغ فقدان/إيقاف</button>
-                                                </form>
-                                            @endif
+                                            <a href="{{ route('management.people.show', $person) }}" class="btn glass sm inline-flex">📷 مسح وإدارة متقدمة (QR / NFC)</a>
                                         @endif
 
                                         @if($health && $health->pending_parent_update)

@@ -1,4 +1,4 @@
-@props(['person', 'card', 'unitName' => 'وحدة غير محددة', 'stageName' => 'مرحلة غير محددة', 'roleTitle' => 'عضو كشفي'])
+@props(['person', 'card', 'unitName' => 'وحدة غير محددة', 'stageName' => 'مرحلة غير محددة', 'roleTitle' => 'عضو كشفي', 'qrDataUri' => null])
 
 @php
     $skin = $card->template_style ?? 'obsidian';
@@ -40,9 +40,13 @@
             <div class="scout-card-face back theme-{{ $skin }}">
                 <div class="h-8 -mx-5 mt-2 bg-black/75 border-y border-white/15"></div>
 
-                <div class="my-auto space-y-3 text-center">
-                    <div class="mx-auto w-28 h-28 rounded-2xl bg-white text-black p-2 grid place-items-center text-[10px] font-mono break-all">
-                        {{ $card->qr_token }}
+                <div class="my-auto space-y-2 text-center">
+                    <div class="mx-auto w-28 h-28 rounded-2xl bg-white text-black p-1.5 grid place-items-center overflow-hidden">
+                        @if(!empty($qrDataUri))
+                            <img src="{{ $qrDataUri }}" alt="QR {{ $card->card_number }}" class="w-full h-full object-contain">
+                        @else
+                            <span class="text-[10px] font-mono break-all">{{ $card->qr_token }}</span>
+                        @endif
                     </div>
                     <div class="text-xs text-white/80 space-y-1">
                         <div>رمز NFC: <span class="mono-id">{{ $card->nfc_uid ?: 'غير مرتبط بعد' }}</span></div>

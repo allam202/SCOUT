@@ -10,6 +10,7 @@ use App\Http\Controllers\MemberPortalController;
 use App\Http\Controllers\ParentPortalController;
 use App\Http\Controllers\PortalController;
 use App\Http\Controllers\PublicController;
+use App\Http\Controllers\ScoutCardController;
 use App\Http\Controllers\SetupController;
 use App\Http\Controllers\SuperAdminController;
 use App\Http\Controllers\WorkspaceController;
@@ -60,6 +61,12 @@ Route::middleware(['auth', 'active.user'])->group(function (): void {
 
     Route::get('/finance/transactions/{transaction}/receipt', [FieldOpsController::class, 'printTransactionReceipt'])->middleware('feature:M27')->name('finance.transactions.receipt');
     Route::get('/cards/{card}/print', [EducationHubController::class, 'printCard'])->name('cards.print');
+    Route::post('/cards/decode-qr', [ScoutCardController::class, 'decodeQrImage'])->name('cards.decode-qr');
+    Route::post('/people/{person}/cards/manage', [ScoutCardController::class, 'issueForPerson'])->middleware('feature:M04')->name('cards.issue-person');
+    Route::post('/cards/{card}/identifiers', [ScoutCardController::class, 'updateIdentifiers'])->middleware('feature:M04')->name('cards.identifiers');
+    Route::post('/cards/{card}/suspend-manage', [ScoutCardController::class, 'suspend'])->middleware('feature:M04')->name('cards.suspend-manage');
+    Route::post('/cards/{card}/reactivate', [ScoutCardController::class, 'reactivate'])->middleware('feature:M04')->name('cards.reactivate');
+    Route::delete('/cards/{card}', [ScoutCardController::class, 'destroy'])->middleware('feature:M04')->name('cards.destroy');
     Route::get('/education/templates', [EducationHubController::class, 'templates'])->middleware('feature:M13')->name('education.templates');
     Route::post('/education/templates', [EducationHubController::class, 'storeTemplate'])->middleware('feature:M13')->name('education.templates.store');
     Route::post('/education/templates/{template}/approve', [EducationHubController::class, 'approveTemplate'])->middleware('feature:M13')->name('education.templates.approve');
@@ -80,6 +87,9 @@ Route::prefix('super-admin')
         Route::post('/features/{code}/disable', [SuperAdminController::class, 'disableFeature'])->name('features.disable');
         Route::post('/features/{code}/unit-override', [SuperAdminController::class, 'setUnitOverride'])->name('features.unit-override');
         Route::get('/accounts', [SuperAdminController::class, 'accounts'])->name('accounts');
+        Route::get('/accounts/{user}/edit', [SuperAdminController::class, 'editAccount'])->name('accounts.edit');
+        Route::post('/accounts/{user}/update', [SuperAdminController::class, 'updateAccount'])->name('accounts.update');
+        Route::post('/accounts/{user}/cards', [SuperAdminController::class, 'issueAccountCard'])->name('accounts.cards.store');
         Route::post('/accounts/invite', [SuperAdminController::class, 'inviteUser'])->name('accounts.invite');
         Route::post('/invitations/{invitation}/resend', [SuperAdminController::class, 'resendInvitation'])->name('invitations.resend');
         Route::post('/accounts/{user}/roles', [SuperAdminController::class, 'assignRole'])->name('accounts.assign-role');
@@ -374,6 +384,7 @@ Route::prefix('leader')
             ->middleware('feature:M07,meeting')
             ->name('meetings.open-attendance');
         Route::post('/attendance/{session}/record', [LeaderController::class, 'recordAttendance'])->name('attendance.record');
+        Route::post('/attendance/{session}/mark-remaining', [LeaderController::class, 'markRemainingAttendance'])->name('attendance.mark-remaining');
         Route::post('/attendance/{session}/sync-offline', [LeaderController::class, 'syncOfflineAttendance'])->name('attendance.sync-offline');
         Route::post('/attendance-records/{record}/correct', [LeaderController::class, 'correctAttendance'])->name('attendance.correct');
         Route::post('/attendance/{session}/close', [LeaderController::class, 'closeAttendance'])->name('attendance.close');

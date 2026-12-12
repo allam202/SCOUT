@@ -28,6 +28,7 @@ use App\Services\AuditService;
 use App\Services\AuthorizationScopeService;
 use App\Services\FeatureRegistryService;
 use App\Services\MembershipAndTransferService;
+use App\Services\QrCodeService;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -146,8 +147,17 @@ class GroupOrganizationController extends Controller
             'leaderQualifications',
         ]);
 
+        $qr = app(QrCodeService::class);
+        $cardQrImages = [];
+        foreach ($person->scoutCards as $c) {
+            if (! str_starts_with($c->qr_token, 'NFC-ONLY-')) {
+                $cardQrImages[$c->id] = $qr->toSvgDataUri($c->qr_token, 4);
+            }
+        }
+
         return view('management.person-show', [
             'person' => $person,
+            'cardQrImages' => $cardQrImages,
             'attendanceRecords' => AttendanceRecord::with('session.meeting')->where('person_id', $person->id)->latest()->limit(20)->get(),
             'evaluations' => Evaluation::with(['skill', 'evaluator'])->where('person_id', $person->id)->latest()->limit(20)->get(),
             'campRegistrations' => CampRegistration::with('camp')->where('person_id', $person->id)->latest()->get(),

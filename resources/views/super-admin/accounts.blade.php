@@ -126,6 +126,16 @@
                                 <td><span class="status {{ $u->isAccountActive() ? 'on' : 'late' }}">{{ $u->status?->value }}</span></td>
                                 <td>{{ $u->roles->where('is_active', true)->pluck('role_key')->join(', ') ?: '—' }}</td>
                                 <td class="space-y-1.5">
+                                    @php
+                                        $cardsCount = $u->person?->scoutCards->count() ?? 0;
+                                        $activeCardsCount = $u->person?->scoutCards->filter(fn ($c) => ($c->status->value ?? $c->status) === 'active')->count() ?? 0;
+                                    @endphp
+                                    <div class="flex flex-wrap items-center gap-1">
+                                        <a href="{{ route('super-admin.accounts.edit', $u) }}" class="btn accent sm">تعديل والبطاقات (QR/NFC)</a>
+                                        @if($cardsCount > 0)
+                                            <span class="badge mono-id">{{ $activeCardsCount }}/{{ $cardsCount }} نشطة</span>
+                                        @endif
+                                    </div>
                                     <form method="POST" action="{{ route('super-admin.accounts.status', $u) }}" class="flex items-center gap-1">
                                         @csrf
                                         <select name="status" class="glass-input !py-1 !px-2 text-xs w-28">

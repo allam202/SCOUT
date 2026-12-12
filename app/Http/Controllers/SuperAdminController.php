@@ -23,7 +23,9 @@ use App\Models\UserRole;
 use App\Models\Venue;
 use App\Services\AuditService;
 use App\Services\FeatureRegistryService;
+use App\Services\MembershipAndTransferService;
 use App\Services\OpsBackupAndMigrationService;
+use App\Services\QrCodeService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -155,12 +157,97 @@ class SuperAdminController extends Controller
     public function accounts(): View
     {
         return view('super-admin.accounts', [
-            'users' => User::with(['roles', 'person'])->latest()->get(),
+            'users' => User::with(['roles', 'person.scoutCards'])->latest()->get(),
             'invitations' => UserInvitation::latest()->limit(20)->get(),
             'roles' => RoleKey::cases(),
             'units' => Unit::orderBy('name_ar')->get(),
             'previewHistory' => RolePreviewSession::with('admin')->latest('started_at')->limit(10)->get(),
         ]);
+    }
+
+    public function editAccount(User $user): View
+    {
+        $user->load(['roles', 'person.scoutCards', 'person.currentMembership.unit']);
+
+        if (! $user->person) {
+            $seq = Person::count() + 1;
+            Person::create([
+                'user_id' => $user->id,
+                'membership_number' => sprintf('UMH-%s-%04d', now()->format('Y'), $seq),
+                'full_name_ar' => $user->name,
+                'first_name_ar' => explode(' ', trim($user->name))[0],
+                'phone' => $user->phone,
+                'email' => $user->email,
+                'birth_date_complete' => false,
+            ]);
+            $user->load('person.scoutCards');
+        }
+
+        $qr = app(QrCodeService::class);
+        $cardQrImages = [];
+        foreach ($user->person->scoutCards as $card) {
+            if (! str_starts_with($card->qr_token, 'NFC-ONLY-')) {
+                $cardQrImages[$card->id] = $qr->toSvgDataUri($card->qr_token, 5);
+            }
+        }
+
+        return view('super-admin.account-edit', [
+            'account' => $user,
+            'person' => $user->person,
+            'cards' => $user->person->scoutCards->sortByDesc('id'),
+            'cardQrImages' => $cardQrImages,
+            'roles' => RoleKey::cases(),
+            'units' => Unit::orderBy('name_ar')->get(),
+            'features' => $this->features,
+        ]);
+    }
+
+    public function updateAccount(Request $request, User $user): RedirectResponse
+    {
+        $validated = $request->validate([
+            'name' => ['required', 'string', 'max:150'],
+            'email' => ['required', 'email', 'max:180', Rule::unique('users', 'email')->ignore($user->id)],
+            'phone' => ['nullable', 'string', 'max:40'],
+            'status' => ['required', Rule::in(['active', 'suspended', 'archived'])],
+        ]);
+
+        if ((int) $user->id === (int) $request->user()->id && $validated['status'] !== 'active') {
+            return back()->withErrors(['status' => 'لا يمكنك تعليق حسابك الشخصي أثناء الجلسة الحالية.']);
+        }
+
+        $old = $user->only(['name', 'email', 'phone', 'status']);
+        $user->forceFill($validated)->save();
+
+        if ($user->person) {
+            $user->person->update([
+                'full_name_ar' => $validated['name'],
+                'first_name_ar' => explode(' ', trim($validated['name']))[0],
+                'phone' => $validated['phone'] ?? $user->person->phone,
+                'email' => $validated['email'],
+            ]);
+        }
+
+        $this->audit->log('user.updated', $request->user(), $user, 'تحديث بيانات الحساب', $old, $validated);
+
+        return back()->with('status', "تم تحديث بيانات الحساب ({$user->name}) بنجاح.");
+    }
+
+    public function issueAccountCard(Request $request, User $user, MembershipAndTransferService $membership): RedirectResponse
+    {
+        $person = $user->person;
+        if (! $person) {
+            $person = Person::create([
+                'user_id' => $user->id,
+                'membership_number' => $membership->generateMembershipNumber(),
+                'full_name_ar' => $user->name,
+                'first_name_ar' => explode(' ', trim($user->name))[0],
+                'phone' => $user->phone,
+                'email' => $user->email,
+                'birth_date_complete' => false,
+            ]);
+        }
+
+        return app(ScoutCardController::class)->issueForPerson($request, $person);
     }
 
     public function inviteUser(Request $request): RedirectResponse

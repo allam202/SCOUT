@@ -37,7 +37,9 @@ use App\Services\AuthorizationScopeService;
 use App\Services\EducationAndPlanningService;
 use App\Services\FeatureRegistryService;
 use App\Services\MembershipAndTransferService;
+use App\Services\QrCodeService;
 use Carbon\Carbon;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
@@ -209,22 +211,23 @@ class LeaderController extends Controller
         return back()->with('status', 'تم فتح جلسة الحضور الميداني وتوليد قائمة المتوقع حضورهم.');
     }
 
-    public function recordAttendance(Request $request, AttendanceSession $session): RedirectResponse
+    public function recordAttendance(Request $request, AttendanceSession $session): RedirectResponse|JsonResponse
     {
         $validated = $request->validate([
-            'method' => ['required', 'in:manual,qr,nfc,temp_code,patrol_leader'],
+            'method' => ['required', 'in:manual,qr,nfc,temp_code,patrol_bulk,patrol_leader'],
             'person_id' => ['nullable', 'exists:people,id'],
             'card_identifier' => ['nullable', 'string', 'max:120'],
             'temp_code' => ['nullable', 'string', 'max:24'],
             'direction' => ['nullable', 'in:in,out'],
         ]);
 
+        $methodValue = $validated['method'] === 'patrol_leader' ? 'patrol_bulk' : $validated['method'];
         $person = ! empty($validated['person_id']) ? Person::find($validated['person_id']) : null;
 
         try {
             $result = $this->attendance->recordScanOrEntry(
                 $session,
-                AttendanceMethod::from($validated['method']),
+                AttendanceMethod::from($methodValue),
                 $request->user(),
                 $person,
                 $validated['card_identifier'] ?? null,
@@ -233,10 +236,53 @@ class LeaderController extends Controller
                 $validated['temp_code'] ?? null
             );
         } catch (ValidationException $e) {
+            if ($request->expectsJson()) {
+                return response()->json([
+                    'accepted' => false,
+                    'alert_level' => 'error',
+                    'message' => collect($e->errors())->flatten()->first() ?? 'تعذر تسجيل الحضور.',
+                ], 422);
+            }
+
             return back()->withErrors($e->errors());
         }
 
+        if ($request->expectsJson()) {
+            $rec = $result['record'];
+
+            return response()->json([
+                'accepted' => $result['accepted'],
+                'outcome' => $result['outcome'],
+                'alert_level' => $result['alert_level'] ?? ($result['outcome'] === 'duplicate_ignored' ? 'warn' : ($result['accepted'] ? 'ok' : 'error')),
+                'message' => $result['message'],
+                'person_id' => $rec?->person_id,
+                'person_name' => $rec?->person?->full_name_ar,
+                'status' => $rec?->status?->value,
+                'status_label' => $rec?->status?->label(),
+                'checked_in_at' => $rec?->checked_in_at?->format('H:i'),
+            ], $result['accepted'] || ($result['alert_level'] ?? '') === 'lost_alarm' ? 200 : 422);
+        }
+
+        if (($result['alert_level'] ?? '') === 'lost_alarm') {
+            return back()->with('error', $result['message'])->with('lost_card_alarm', $result['message']);
+        }
+
         return back()->with($result['accepted'] ? 'status' : 'error', $result['message']);
+    }
+
+    public function markRemainingAttendance(Request $request, AttendanceSession $session): RedirectResponse
+    {
+        $validated = $request->validate([
+            'status' => ['required', 'in:present_on_time,late,absent_excused,absent_unexcused,exempt'],
+            'reason' => ['nullable', 'string', 'max:400'],
+        ]);
+
+        $target = AttendanceStatus::from($validated['status']);
+        $reason = trim((string) ($validated['reason'] ?? '')) ?: 'تحديد جماعي للمتبقين: '.$target->label();
+
+        $count = $this->attendance->markRemainingExpectedRecords($session, $target, $request->user(), $reason);
+
+        return back()->with('status', "تم تحديث حالة {$count} من الأفراد المتبقين إلى ({$target->label()}).");
     }
 
     public function closeAttendance(Request $request, AttendanceSession $session): RedirectResponse
@@ -455,6 +501,16 @@ class LeaderController extends Controller
             ->where('is_current', true)
             ->get();
 
+        $qr = app(QrCodeService::class);
+        $cardQrImages = [];
+        foreach ($memberships as $ms) {
+            foreach ($ms->person?->scoutCards ?? [] as $card) {
+                if (! str_starts_with($card->qr_token, 'NFC-ONLY-')) {
+                    $cardQrImages[$card->id] = $qr->toSvgDataUri($card->qr_token, 4);
+                }
+            }
+        }
+
         $personIds = $memberships->pluck('person_id')->filter();
         $draftSelfAssessments = Evaluation::with(['person', 'skill'])
             ->whereIn('person_id', $personIds)
@@ -474,6 +530,7 @@ class LeaderController extends Controller
         return view('leader.roster', [
             'memberships' => $memberships,
             'units' => Unit::whereIn('id', $unitIds)->get(),
+            'cardQrImages' => $cardQrImages,
             'skills' => Skill::orderBy('title_ar')->limit(80)->get(),
             'draftSelfAssessments' => $draftSelfAssessments,
             'approvedEvaluations' => $approvedEvaluations,

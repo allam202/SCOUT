@@ -267,7 +267,7 @@ npm run build
 │   │   ├── Controllers/             # متحكمات التهيئة، البوابات الـ 5، والمساحات الـ 10 والتنظيم والتربية والميدان
 │   │   └── Middleware/              # بوابة التهيئة، الصيانة ومعاينة الدور، نشاط الحساب، الميزات، البوابات
 │   ├── Models/                      # نماذج Eloquent لجميع الجداول والعلاقات
-│   └── Services/                    # 11 خدمة مجالية متماسكة (Domain Services)
+│   └── Services/                    # 12 خدمة مجالية متماسكة تشمل محرك QR Code والنسخ الاحتياطي
 ├── database/migrations/             # 7 ترحيلات شاملة متوافقة مع MySQL و SQLite
 ├── public/assets/ui/                # خلفيات وخطوط وأيقونات حزم Liquid Glass
 ├── resources/
@@ -275,10 +275,10 @@ npm run build
 │   │   ├── ummah-glass.css          # متغيرات وأنماط الـ 7 حزم مع دعم RTL والسمات الـ 6
 │   │   └── lamp-login-v5.css        # أنماط مسرح المصباح والزجاج الكاوستيك لصفحة الدخول
 │   ├── js/
-│   │   ├── ummah-glass.js           # تفاعلات الشريط الجانبي والبطاقة 3D و⌘K والـ Checkout
+│   │   ├── ummah-glass.js           # تفاعلات القوائم و⌘K والماسح الحي للكاميرا QR وWeb NFC وقارئ USB
 │   │   └── lamp-login-v5.js         # فيزياء سلسلة السحب (Verlet) وطيات المصباح والصوت والغبار
 │   └── views/                       # قوالب Blade ومكونات Glass لجميع البوابات وصفحات الطباعة والمعسكرات
-├── routes/web.php                   # 215 مساراً محمياً ببوابة الشروط الثلاثة
+├── routes/web.php                   # مسارات المنظومة (إجمالي 243 مساراً مسجلاً في التطبيق)
 └── tests/Feature/                   # حزم اختبارات القبول والأمان الشاملة (Pest)
 ```
 
@@ -294,6 +294,18 @@ npm run build
 ---
 
 ## سجل الإصدارات والتحديثات (Changelog / Release History)
+
+### `v1.5.0` — منظومة البطاقات الكشفية الكاملة (QR / NFC) والماسح الحي والتحديد الجماعي للحضور (2026-12-13)
+- **محرك QR القياسي ومسح البطاقات من الحساب والملف الشخصي ([QrCodeService.php](app/Services/QrCodeService.php) و[ScoutCardController.php](app/Http/Controllers/ScoutCardController.php))**:
+  - توليد رموز **QR ISO قياسية بصيغة SVG** جاهزة للطباعة والمسح الفوري عبر مكتبة `chillerlan/php-qrcode` مع نقطة نهاية خادمية لفك تشفير صور الكاميرا (`/cards/decode-qr`) للمتصفحات التي لا تدعم `BarcodeDetector`.
+  - إضافة شاشة تعديل الحساب وإدارة البطاقات في بوابة المدير الفائق (`/super-admin/accounts/{user}/edit` — [account-edit.blade.php](resources/views/super-admin/account-edit.blade.php)) مع الربط التلقائي بملف شخصي (`Person`) وإتاحة تسجيل بطاقة **QR فقط** أو **NFC فقط** أو **الاثنين معاً**.
+  - دمج المكوّن التفاعلي الموحّد [card-manager.blade.php](resources/views/components/glass/card-manager.blade.php) في تعديل الحساب والملف الكشفي وسجل الوحدة [roster.blade.php](resources/views/leader/roster.blade.php) مع دعم **المسح المباشر بالكاميرا (QR)**، **Web NFC عبر Chrome Android**، وقارئ **USB HID**.
+  - تغطية كاملة لدورة حياة البطاقة: **إصدار بطاقات إضافية أو بديلة** مع منع تكرار المعرفات، **تحديث NFC UID**، **تعطيل مؤقت (`suspended`)**، **إعادة تنشيط (`active`)**، **بلاغ فقدان (`lost`)**، و**حذف نهائي آمن (`DELETE /cards/{card}`)** يحافظ على سجلات الحضور عبر `nullOnDelete`.
+- **الماسح الحي للحضور والتنبيه الفوري للبطاقة المفقودة والتحديد الجماعي ([meeting-live.blade.php](resources/views/leader/meeting-live.blade.php) و[AttendanceAndSafetyService.php](app/Services/AttendanceAndSafetyService.php))**:
+  - إضافة وحدة المسح الحي المباشر بالاجتماع (`data-scanner-mode="attendance"`) عبر AJAX JSON بدون إعادة تحميل الصفحة مع نغمات صوتية وتحديث فوري لحالة العضو في الجدول.
+  - تفعيل **إنذار أمني عاجل (`lost_alarm`)** مع إشعار إلزامي للسوبر أدمن وسجل رقابة (`card.lost_scanned_attempt`) عند مسح أي بطاقة مبلغ عن فقدانها.
+  - إضافة أزرار سريعة لتسجيل الحالة الفردية (حاضر / متأخر / غائب بعذر مع السبب / غائب بدون عذر / معفى / غادر مبكراً)، بالإضافة إلى **أزرار التحديد الجماعي لجميع المتبقين غير المحسومين** (`/leader/attendance/{session}/mark-remaining`) كغائبين بدون عذر أو بعذر مشترك أو حاضرين أو معفيين، وتصحيح خيار حصر العريف إلى `patrol_bulk`.
+- **التحقق والاختبارات**: إضافة [CardsQrNfcAndAttendanceControlsTest.php](tests/Feature/CardsQrNfcAndAttendanceControlsTest.php) (`4` اختبارات / `54` تحققاً)، واجتياز جميع الاختبارات (`27` اختباراً / `297` تحققاً) عبر Pest 4.
 
 ### `v1.4.0` — استكمال التغطية الوظيفية الكاملة لوثيقة المتطلبات (`215` مساراً) (2026-12-13)
 - **طبقة الحوكمة والأمان السوبر أدمن ([EnsureOperationalAccess.php](app/Http/Middleware/EnsureOperationalAccess.php) و[SuperAdminController.php](app/Http/Controllers/SuperAdminController.php))**:

@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Enums\AttendanceMethod;
 use App\Enums\AttendanceStatus;
+use App\Enums\CardStatus;
 use App\Enums\MeetingStatus;
 use App\Enums\MembershipStatus;
 use App\Enums\RoleKey;
@@ -124,9 +125,12 @@ class AttendanceAndSafetyService
                 throw ValidationException::withMessages(['card' => 'ميزة البطاقات الكشفية معطلة.']);
             }
 
+            $trimmedId = trim((string) $cardIdentifier);
             $card = $method === AttendanceMethod::Qr
-                ? ScoutCard::where('qr_token', $cardIdentifier)->orWhere('card_number', $cardIdentifier)->first()
-                : ScoutCard::where('nfc_uid', $cardIdentifier)->first();
+                ? ScoutCard::where(function ($q) use ($trimmedId): void {
+                    $q->where('qr_token', $trimmedId)->orWhere('card_number', $trimmedId);
+                })->where('qr_token', 'not like', 'NFC-ONLY-%')->first()
+                : ScoutCard::where('nfc_uid', strtoupper($trimmedId))->orWhere('nfc_uid', $trimmedId)->first();
 
             if (! $card) {
                 AttendanceScanLog::create([
@@ -138,10 +142,19 @@ class AttendanceAndSafetyService
                     'scanned_at' => now(),
                 ]);
 
-                return ['accepted' => false, 'outcome' => 'rejected_unknown_card', 'message' => 'البطاقة غير معروفة.', 'record' => null];
+                return [
+                    'accepted' => false,
+                    'outcome' => 'rejected_unknown_card',
+                    'alert_level' => 'error',
+                    'message' => 'البطاقة غير مسجلة أو غير معروفة.',
+                    'record' => null,
+                ];
             }
 
             if (! $card->isUsable()) {
+                $isLost = $card->status === CardStatus::Lost;
+                $outcome = $isLost ? 'rejected_lost_card' : 'rejected_suspended_card';
+
                 AttendanceScanLog::create([
                     'attendance_session_id' => $session->id,
                     'person_id' => $card->person_id,
@@ -149,14 +162,49 @@ class AttendanceAndSafetyService
                     'device_id' => $device?->id,
                     'method' => $method->value,
                     'direction' => $direction,
-                    'outcome' => 'rejected_suspended_card',
+                    'outcome' => $outcome,
                     'scanned_at' => now(),
                 ]);
+
+                if ($isLost) {
+                    $this->audit->log('card.lost_scanned_attempt', $actor, $card, "محاولة مسح بطاقة مفقودة: {$card->card_number}", [], [
+                        'person_id' => $card->person_id,
+                        'method' => $method->value,
+                        'session_id' => $session->id,
+                    ]);
+
+                    $alertMessage = 'تحذير أمني عاجل: محاولة مسح بطاقة مفقودة تخص ('.$card->person?->full_name_ar.') — رقم '.$card->card_number;
+                    User::where('is_super_admin', true)->get()->each(function (User $admin) use ($alertMessage, $card, $session): void {
+                        $this->notifications->notify(
+                            $admin,
+                            'تحذير مسح بطاقة مفقودة',
+                            $alertMessage,
+                            'scout_card',
+                            $card->id,
+                            'urgent',
+                            true,
+                            route('super-admin.accounts'),
+                            'lost-card-'.$card->id.'-sess-'.$session->id.'-'.now()->format('YmdHi'),
+                            true
+                        );
+                    });
+
+                    return [
+                        'accepted' => false,
+                        'outcome' => 'rejected_lost_card',
+                        'alert_level' => 'lost_alarm',
+                        'card_status' => $card->status->value,
+                        'message' => $alertMessage,
+                        'record' => null,
+                    ];
+                }
 
                 return [
                     'accepted' => false,
                     'outcome' => 'rejected_suspended_card',
-                    'message' => 'بطاقة '.$card->person->full_name_ar.' موقوفة أو مفقودة أو مستبدلة ولا يمكن قبولها.',
+                    'alert_level' => 'error',
+                    'card_status' => $card->status->value,
+                    'message' => 'بطاقة '.$card->person->full_name_ar.' موقوفة أو مستبدلة ولا يمكن قبولها.',
                     'record' => null,
                 ];
             }
@@ -713,5 +761,51 @@ class AttendanceAndSafetyService
         $item->update(['generated_task_id' => $task->id]);
 
         return $task;
+    }
+
+    public function markRemainingExpectedRecords(
+        AttendanceSession $session,
+        AttendanceStatus $targetStatus,
+        User $actor,
+        string $reason,
+    ): int {
+        return DB::transaction(function () use ($session, $targetStatus, $actor, $reason): int {
+            $unresolved = $session->records()
+                ->where('expected', true)
+                ->where('status', AttendanceStatus::Unresolved->value)
+                ->get();
+
+            $count = 0;
+            foreach ($unresolved as $rec) {
+                $history = $rec->correction_history ?? [];
+                $history[] = [
+                    'at' => now()->toIso8601String(),
+                    'old_status' => $rec->status->value,
+                    'new_status' => $targetStatus->value,
+                    'reason' => $reason,
+                    'by' => $actor->id,
+                ];
+
+                $rec->update([
+                    'status' => $targetStatus,
+                    'checked_in_at' => $targetStatus === AttendanceStatus::PresentOnTime || $targetStatus === AttendanceStatus::Late ? ($rec->checked_in_at ?? now()) : $rec->checked_in_at,
+                    'check_in_method' => $targetStatus === AttendanceStatus::PresentOnTime || $targetStatus === AttendanceStatus::Late ? ($rec->check_in_method ?? AttendanceMethod::Manual->value) : $rec->check_in_method,
+                    'recorded_by' => $actor->id,
+                    'correction_history' => $history,
+                ]);
+
+                if ($targetStatus === AttendanceStatus::AbsentUnexcused && $rec->person) {
+                    $this->checkConsecutiveAbsences($rec->person, $session->meeting?->unit_id);
+                }
+                $count++;
+            }
+
+            $this->audit->log('attendance.bulk_marked_remaining', $actor, $session, $reason, [], [
+                'target_status' => $targetStatus->value,
+                'count' => $count,
+            ]);
+
+            return $count;
+        });
     }
 }

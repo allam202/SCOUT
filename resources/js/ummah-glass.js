@@ -290,6 +290,276 @@ export function initUmmahGlass() {
     initHangingCards();
     initGlassyCheckout();
     initHoopUploader();
+    initCardScanners();
+}
+
+function playScanTone(type = 'ok') {
+    try {
+        const Ctx = window.AudioContext || window.webkitAudioContext;
+        if (!Ctx) return;
+        const ctx = new Ctx();
+        const beep = (freq, startOffset, duration) => {
+            const osc = ctx.createOscillator();
+            const gain = ctx.createGain();
+            osc.type = type === 'alarm' ? 'sawtooth' : 'sine';
+            osc.frequency.setValueAtTime(freq, ctx.currentTime + startOffset);
+            gain.gain.setValueAtTime(type === 'alarm' ? 0.14 : 0.08, ctx.currentTime + startOffset);
+            gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + startOffset + duration);
+            osc.connect(gain);
+            gain.connect(ctx.destination);
+            osc.start(ctx.currentTime + startOffset);
+            osc.stop(ctx.currentTime + startOffset + duration);
+        };
+        if (type === 'alarm') {
+            beep(920, 0, 0.16);
+            beep(640, 0.2, 0.16);
+            beep(920, 0.4, 0.24);
+        } else if (type === 'warn') {
+            beep(580, 0, 0.08);
+            beep(580, 0.12, 0.08);
+        } else {
+            beep(880, 0, 0.1);
+            beep(1180, 0.1, 0.12);
+        }
+    } catch {}
+}
+
+function initCardScanners() {
+    const csrfToken = document.querySelector('meta[name="csrf-token"]')?.content || '';
+
+    document.querySelectorAll('[data-scanner-root]').forEach((root) => {
+        const mode = root.dataset.scannerMode || 'enroll'; // 'enroll' | 'attendance'
+        const decodeUrl = root.dataset.decodeUrl || '/cards/decode-qr';
+        const attendanceUrl = root.dataset.attendanceUrl || '';
+        const qrInput = root.querySelector('[data-qr-input]');
+        const nfcInput = root.querySelector('[data-nfc-input]');
+        const statusBox = root.querySelector('[data-scanner-status]');
+        const videoWrap = root.querySelector('[data-video-wrap]');
+        const video = root.querySelector('video');
+        const logList = root.querySelector('[data-scan-log]');
+        const directionSel = root.querySelector('[data-scan-direction]');
+        const hidInput = root.querySelector('[data-hid-input]');
+        const hidMethodSel = root.querySelector('[data-hid-method]');
+
+        let stream = null;
+        let scanTimer = null;
+        let scanning = false;
+        let lastCode = '';
+        let lastCodeAt = 0;
+
+        const setStatus = (msg, level = 'info') => {
+            if (!statusBox) return;
+            statusBox.hidden = false;
+            statusBox.textContent = msg;
+            statusBox.className = 'p-3 rounded-2xl text-xs font-bold border transition ' + (
+                level === 'alarm'
+                    ? 'bg-red-600 text-white border-red-700 animate-pulse'
+                    : level === 'ok'
+                        ? 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                        : level === 'warn'
+                            ? 'bg-amber-50 text-amber-800 border-amber-300'
+                            : level === 'error'
+                                ? 'bg-red-50 text-red-700 border-red-300'
+                                : 'bg-white/70 text-[var(--ink)] border-black/10'
+            );
+        };
+
+        const stopCamera = () => {
+            scanning = false;
+            if (scanTimer) {
+                clearInterval(scanTimer);
+                scanTimer = null;
+            }
+            if (stream) {
+                stream.getTracks().forEach((t) => t.stop());
+                stream = null;
+            }
+            if (videoWrap) videoWrap.hidden = true;
+        };
+
+        const handleCode = async (scanMethod, codeValue) => {
+            const code = String(codeValue || '').trim();
+            if (!code) return;
+
+            const now = Date.now();
+            if (code === lastCode && now - lastCodeAt < 2400) {
+                return;
+            }
+            lastCode = code;
+            lastCodeAt = now;
+
+            if (mode === 'enroll') {
+                if (scanMethod === 'qr' && qrInput) {
+                    qrInput.value = code;
+                    playScanTone('ok');
+                    setStatus(`تم التقاط رمز QR بنجاح: ${code}`, 'ok');
+                    stopCamera();
+                } else if (scanMethod === 'nfc' && nfcInput) {
+                    nfcInput.value = code.toUpperCase();
+                    playScanTone('ok');
+                    setStatus(`تمت قراءة شريحة NFC بنجاح: ${nfcInput.value}`, 'ok');
+                }
+                return;
+            }
+
+            if (mode === 'attendance' && attendanceUrl) {
+                try {
+                    const res = await fetch(attendanceUrl, {
+                        method: 'POST',
+                        headers: {
+                            'Content-Type': 'application/json',
+                            'Accept': 'application/json',
+                            'X-CSRF-TOKEN': csrfToken,
+                        },
+                        body: JSON.stringify({
+                            method: scanMethod,
+                            card_identifier: code,
+                            direction: directionSel?.value || 'in',
+                        }),
+                    });
+
+                    const data = await res.json();
+                    const lvl = data.alert_level || (data.accepted ? 'ok' : 'error');
+                    playScanTone(lvl === 'lost_alarm' ? 'alarm' : (lvl === 'warn' ? 'warn' : (data.accepted ? 'ok' : 'alarm')));
+                    setStatus(data.message || 'تمت المعالجة', lvl === 'lost_alarm' ? 'alarm' : lvl);
+
+                    if (logList) {
+                        const row = document.createElement('div');
+                        row.className = 'pcard flex justify-between items-center text-xs ' + (lvl === 'lost_alarm' ? 'border-red-500 bg-red-50 text-red-800 font-bold' : '');
+                        row.innerHTML = `<span>${data.message}</span><small class="mono-id">${scanMethod.toUpperCase()} · ${new Date().toLocaleTimeString()}</small>`;
+                        logList.prepend(row);
+                    }
+
+                    if (data.person_id && data.status_label) {
+                        const badge = document.querySelector(`[data-member-status="${data.person_id}"]`);
+                        if (badge) {
+                            badge.textContent = data.status_label;
+                            badge.className = 'status ' + (data.status === 'present_on_time' || data.status === 'absent_excused' || data.status === 'exempt' ? 'on' : (data.status === 'late' ? 'warn' : 'late'));
+                        }
+                    }
+                } catch {
+                    setStatus('تعذر الاتصال بالخادم لتسجيل القراءة.', 'error');
+                }
+            }
+        };
+
+        root.querySelector('[data-qr-scanner-btn]')?.addEventListener('click', async () => {
+            if (scanning) {
+                stopCamera();
+                setStatus('تم إيقاف الكاميرا.', 'info');
+                return;
+            }
+
+            if (!navigator.mediaDevices?.getUserMedia) {
+                setStatus('الكاميرا تتطلب اتصالاً آمناً (HTTPS أو localhost) ومتصفحاً حديثاً.', 'error');
+                return;
+            }
+
+            try {
+                stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+                if (video) {
+                    video.srcObject = stream;
+                    await video.play();
+                }
+                if (videoWrap) videoWrap.hidden = false;
+                scanning = true;
+                setStatus('الكاميرا نشطة — وجّه رمز الـ QR أمام العدسة...', 'info');
+
+                const hasBarcode = 'BarcodeDetector' in window;
+                const detector = hasBarcode ? new window.BarcodeDetector({ formats: ['qr_code'] }) : null;
+                const canvas = document.createElement('canvas');
+                const ctx = canvas.getContext('2d');
+                let busy = false;
+
+                scanTimer = setInterval(async () => {
+                    if (!scanning || busy || !video || video.readyState < 2) return;
+                    busy = true;
+                    try {
+                        if (detector) {
+                            const codes = await detector.detect(video);
+                            if (codes.length && codes[0].rawValue) {
+                                await handleCode('qr', codes[0].rawValue);
+                                busy = false;
+                                return;
+                            }
+                        }
+
+                        canvas.width = Math.min(video.videoWidth || 480, 640);
+                        canvas.height = Math.round(canvas.width * ((video.videoHeight || 360) / (video.videoWidth || 480)));
+                        ctx?.drawImage(video, 0, 0, canvas.width, canvas.height);
+                        const res = await fetch(decodeUrl, {
+                            method: 'POST',
+                            headers: {
+                                'Content-Type': 'application/json',
+                                'Accept': 'application/json',
+                                'X-CSRF-TOKEN': csrfToken,
+                            },
+                            body: JSON.stringify({ image: canvas.toDataURL('image/png') }),
+                        });
+                        const data = await res.json();
+                        if (data.found && data.code) {
+                            await handleCode('qr', data.code);
+                        }
+                    } catch {}
+                    busy = false;
+                }, 420);
+            } catch {
+                setStatus('تعذر فتح الكاميرا — تأكد من منح إذن الكاميرا في المتصفح.', 'error');
+            }
+        });
+
+        root.querySelector('[data-qr-stop-btn]')?.addEventListener('click', () => {
+            stopCamera();
+            setStatus('تم إيقاف ماسح الكاميرا.', 'info');
+        });
+
+        root.querySelector('[data-nfc-scanner-btn]')?.addEventListener('click', async () => {
+            if (!('NDEFReader' in window)) {
+                setStatus('متصفح هذا الجهاز لا يدعم Web NFC المباشر (يعمل عبر Google Chrome على أندرويد + HTTPS). استخدم قارئ NFC USB أو الإدخال اليدوي في الخانة.', 'warn');
+                nfcInput?.focus();
+                hidInput?.focus();
+                return;
+            }
+
+            try {
+                const ndef = new window.NDEFReader();
+                await ndef.scan();
+                setStatus('قارئ NFC بالهاتف نشط — قرّب بطاقة الـ NFC من ظهر الهاتف الآن...', 'info');
+                ndef.onreading = (event) => {
+                    let uid = event.serialNumber || '';
+                    if (!uid && event.message?.records?.length) {
+                        try {
+                            uid = new TextDecoder().decode(event.message.records[0].data);
+                        } catch {}
+                    }
+                    if (uid) {
+                        handleCode('nfc', uid);
+                    } else {
+                        setStatus('تمت ملامسة بطاقة بدون معرّف قابل للقراءة.', 'warn');
+                    }
+                };
+                ndef.onreadingerror = () => setStatus('تعذرت قراءة بطاقة NFC — أعد المحاولة مع التثبيت لحظة.', 'error');
+            } catch {
+                setStatus('تعذر تشغيل Web NFC — تأكد من تفعيل NFC في إعدادات الهاتف والسماح لـ Chrome.', 'error');
+            }
+        });
+
+        hidInput?.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                const val = hidInput.value;
+                hidInput.value = '';
+                handleCode(hidMethodSel?.value || 'qr', val);
+            }
+        });
+
+        root.querySelector('[data-hid-submit]')?.addEventListener('click', () => {
+            if (!hidInput) return;
+            const val = hidInput.value;
+            hidInput.value = '';
+            handleCode(hidMethodSel?.value || 'qr', val);
+        });
+    });
 }
 
 window.ummahGlass = {

@@ -145,5 +145,20 @@
                 <div class="pcard"><strong>الموافقات الصحية/الأسرية:</strong> {{ $consents->count() }}</div>
             </div>
         </section>
+
+        {{-- Digital & Physical Cards: QR / NFC Enrollment & Lifecycle (M04) --}}
+        @if($features->isEnabled('M04', $current?->unit_id))
+            <section class="s12 card space-y-3">
+                <div class="flex items-center justify-between flex-wrap gap-2">
+                    <h2 class="text-base font-bold">إدارة البطاقات الكشفية (QR / NFC) والإيقاف والتنشيط والمفقودة</h2>
+                    <span class="badge mono-id">{{ $person->scoutCards->count() }} بطاقة مسجلة</span>
+                </div>
+                <x-glass.card-manager
+                    :person="$person"
+                    :cards="$person->scoutCards"
+                    :cardQrImages="$cardQrImages ?? []"
+                />
+            </section>
+        @endif
     </div>
 </x-layouts.glass>

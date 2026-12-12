@@ -22,6 +22,7 @@ use App\Services\EducationAndPlanningService;
 use App\Services\FeatureRegistryService;
 use App\Services\MembershipAndTransferService;
 use App\Services\OperationsFinanceInventoryService;
+use App\Services\QrCodeService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
@@ -46,6 +47,9 @@ class MemberPortalController extends Controller
         $membership = $person?->currentMembership()->with(['unit.stage', 'smallTeam.memberships.person'])->first();
         $card = $person && $this->features->isEnabled('M04', $membership?->unit_id)
             ? $person->activeCard()->first() ?? $person->scoutCards()->latest()->first()
+            : null;
+        $cardQrDataUri = $card && ! str_starts_with($card->qr_token, 'NFC-ONLY-')
+            ? app(QrCodeService::class)->toSvgDataUri($card->qr_token, 5)
             : null;
 
         $upcomingMeetings = $membership?->unit_id
@@ -73,6 +77,7 @@ class MemberPortalController extends Controller
             'person' => $person,
             'membership' => $membership,
             'card' => $card,
+            'cardQrDataUri' => $cardQrDataUri,
             'upcomingMeetings' => $upcomingMeetings,
             'progress' => $progress,
             'skills' => Skill::orderBy('title_ar')->limit(40)->get(),

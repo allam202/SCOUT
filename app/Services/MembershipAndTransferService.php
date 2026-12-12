@@ -172,15 +172,39 @@ class MembershipAndTransferService
         });
     }
 
-    public function issueCard(Person $person, User $issuer, string $templateStyle = 'obsidian', ?string $nfcUid = null): ScoutCard
-    {
-        $existingActive = $person->activeCard;
+    public function issueCard(
+        Person $person,
+        User $issuer,
+        string $templateStyle = 'obsidian',
+        ?string $nfcUid = null,
+        ?string $customQrToken = null,
+        string $mode = 'both',
+        bool $replacePrevious = true,
+    ): ScoutCard {
+        $normalizedNfc = $nfcUid !== null && trim($nfcUid) !== '' ? strtoupper(trim($nfcUid)) : null;
+        $normalizedQr = $customQrToken !== null && trim($customQrToken) !== '' ? trim($customQrToken) : null;
+
+        if ($mode === 'nfc' && $normalizedQr === null) {
+            $normalizedQr = 'NFC-ONLY-'.strtoupper(Str::random(16));
+        }
+
+        $qrToken = $normalizedQr ?? hash('sha256', $person->membership_number.'|'.Str::uuid());
+
+        if (ScoutCard::where('qr_token', $qrToken)->exists()) {
+            throw ValidationException::withMessages(['qr_token' => 'رمز الـ QR هذا مسجل مسبقاً على بطاقة أخرى.']);
+        }
+
+        if ($normalizedNfc !== null && ScoutCard::where('nfc_uid', $normalizedNfc)->exists()) {
+            throw ValidationException::withMessages(['nfc_uid' => 'معرّف شريحة NFC هذا مسجل مسبقاً على بطاقة أخرى.']);
+        }
+
+        $existingActive = $replacePrevious ? $person->activeCard : null;
 
         $card = ScoutCard::create([
             'person_id' => $person->id,
             'card_number' => 'CRD-'.strtoupper(Str::random(8)),
-            'qr_token' => hash('sha256', $person->membership_number.'|'.Str::uuid()),
-            'nfc_uid' => $nfcUid,
+            'qr_token' => $qrToken,
+            'nfc_uid' => $mode === 'qr' ? null : $normalizedNfc,
             'template_style' => $templateStyle,
             'status' => CardStatus::Active,
             'issued_at' => now(),
@@ -196,12 +220,69 @@ class MembershipAndTransferService
             ]);
         }
 
-        $this->audit->log('card.issued', $issuer, $card, null, [], [
+        $this->audit->log('card.issued', $issuer, $card, "إصدار بطاقة ({$mode})", [], [
             'person_id' => $person->id,
             'card_number' => $card->card_number,
+            'has_nfc' => $card->nfc_uid !== null,
         ]);
 
         return $card;
+    }
+
+    public function reactivateCard(ScoutCard $card, User $actor, ?string $reason = null): ScoutCard
+    {
+        $old = ['status' => $card->status->value];
+        $card->update([
+            'status' => CardStatus::Active,
+            'status_reason' => $reason ?? 'إعادة تنشيط البطاقة',
+            'replaced_by_card_id' => null,
+        ]);
+
+        $this->audit->log('card.reactivated', $actor, $card, $card->status_reason, $old, ['status' => CardStatus::Active->value]);
+
+        return $card->fresh();
+    }
+
+    public function updateCardIdentifiers(ScoutCard $card, User $actor, ?string $qrToken = null, ?string $nfcUid = null): ScoutCard
+    {
+        $updates = [];
+
+        if ($qrToken !== null && trim($qrToken) !== '' && trim($qrToken) !== $card->qr_token) {
+            $trimmedQr = trim($qrToken);
+            if (ScoutCard::where('qr_token', $trimmedQr)->where('id', '!=', $card->id)->exists()) {
+                throw ValidationException::withMessages(['qr_token' => 'رمز QR مستخدم في بطاقة أخرى.']);
+            }
+            $updates['qr_token'] = $trimmedQr;
+        }
+
+        if ($nfcUid !== null) {
+            $trimmedNfc = trim($nfcUid) !== '' ? strtoupper(trim($nfcUid)) : null;
+            if ($trimmedNfc !== null && ScoutCard::where('nfc_uid', $trimmedNfc)->where('id', '!=', $card->id)->exists()) {
+                throw ValidationException::withMessages(['nfc_uid' => 'شريحة NFC مسجلة لبطاقة أخرى.']);
+            }
+            $updates['nfc_uid'] = $trimmedNfc;
+        }
+
+        if (! empty($updates)) {
+            $old = $card->only(['qr_token', 'nfc_uid']);
+            $card->update($updates);
+            $this->audit->log('card.identifiers_updated', $actor, $card, 'تحديث معرفات QR/NFC للبطاقة', $old, $updates);
+        }
+
+        return $card->fresh();
+    }
+
+    public function deleteCard(ScoutCard $card, User $actor): void
+    {
+        $snapshot = [
+            'person_id' => $card->person_id,
+            'card_number' => $card->card_number,
+            'status' => $card->status->value,
+        ];
+
+        $card->delete();
+
+        $this->audit->log('card.deleted', $actor, null, "حذف نهائي للبطاقة ({$snapshot['card_number']})", $snapshot, []);
     }
 
     public function reportCardLostOrSuspended(ScoutCard $card, CardStatus $status, User $actor, string $reason): ScoutCard

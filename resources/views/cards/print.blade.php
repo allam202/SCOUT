@@ -3,14 +3,12 @@
 <head>
     <meta charset="utf-8">
     <title>بطاقة العضوية الكشفية — {{ $person->full_name_ar }}</title>
-    <style>
+        <style>
         body { font-family: system-ui, -apple-system, 'Cairo', sans-serif; background: #f2eee8; display: grid; place-items: center; min-height: 100vh; margin: 0; color: #16181c; }
         .sheet { display: flex; gap: 20px; flex-wrap: wrap; justify-content: center; padding: 24px; }
         .card-face { width: 320px; height: 200px; border-radius: 18px; padding: 18px; box-sizing: border-box; background: linear-gradient(135deg, #1b1f26, #341621); color: #fff; display: flex; flex-direction: column; justify-content: space-between; box-shadow: 0 18px 40px rgba(0,0,0,.18); }
         .card-face.back { background: #ffffff; color: #16181c; border: 1px solid #d9d3ca; }
-        .qr-grid { display: grid; grid-template-columns: repeat(11, 7px); gap: 1px; background: #fff; padding: 6px; border: 1px solid #ddd; border-radius: 8px; }
-        .qr-cell { width: 7px; height: 7px; }
-        .qr-cell.on { background: #111; }
+        .qr-img { width: 108px; height: 108px; border: 1px solid #ddd; border-radius: 10px; background: #fff; padding: 4px; object-fit: contain; }
         .btn-print { padding: 10px 18px; border-radius: 999px; border: 0; background: #9b2343; color: #fff; font-weight: 700; cursor: pointer; margin-bottom: 12px; }
         @media print { .no-print { display: none; } body { background: #fff; } }
     </style>
@@ -39,13 +37,11 @@
 
             <div class="card-face back">
                 <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
-                    <div class="qr-grid" aria-label="QR Code">
-                        @foreach($matrix as $row)
-                            @foreach($row as $bit)
-                                <span class="qr-cell {{ $bit ? 'on' : '' }}"></span>
-                            @endforeach
-                        @endforeach
-                    </div>
+                    @if(!empty($qrDataUri))
+                        <img src="{{ $qrDataUri }}" alt="QR Code {{ $card->card_number }}" class="qr-img">
+                    @else
+                        <div class="qr-img" style="display:grid;place-items:center;font-size:11px;font-weight:700;text-align:center;">NFC ONLY</div>
+                    @endif
                     <div style="font-size:11px;flex:1;">
                         <strong>معرّف التحقق QR</strong>
                         <div style="font-family:monospace;font-size:9px;word-break:break-all;margin-top:4px;color:#555;">{{ $card->qr_token }}</div>
