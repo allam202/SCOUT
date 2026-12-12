@@ -296,8 +296,8 @@ npm run build
 │   │   ├── Controllers/             # متحكمات التهيئة، البوابات الـ 5، والمساحات الـ 10
 │   │   └── Middleware/              # بوابة التهيئة، نشاط الحساب، الميزات، البوابات
 │   ├── Models/                      # نماذج Eloquent لجميع الجداول والعلاقات
-│   └── Services/                    # 10 خدمات مجالية متماسكة (Domain Services)
-├── database/migrations/             # 6 ترحيلات شاملة متوافقة مع MySQL و SQLite
+│   └── Services/                    # 11 خدمة مجالية متماسكة (Domain Services)
+├── database/migrations/             # 7 ترحيلات شاملة متوافقة مع MySQL و SQLite
 ├── public/assets/ui/                # خلفيات وخطوط وأيقونات حزم Liquid Glass
 ├── resources/
 │   ├── css/
@@ -322,9 +322,17 @@ npm run build
 
 ---
 
----
-
 ## سجل الإصدارات والتحديثات (Changelog / Release History)
+
+### `v1.3.0` — مركز النسخ الاحتياطي والاستعادة ومراقب الترحيلات ببصمة SHA-256 (2026-12-13)
+- **منظومة النسخ الاحتياطي الفعلية وإعدادات الجدولة والاحتفاظ ([OpsBackupAndMigrationService.php](app/Services/OpsBackupAndMigrationService.php))**:
+  - إنشاء لقطات قاعدة بيانات JSON كاملة مع التحقق الفعلي عبر بصمة `SHA-256` وحجم الملف الفعلي وتخزينها بأمان على قرص التخزين المحلي.
+  - إضافة إمكانية **التحميل (`Download`)**، **فحص السلامة (`Verify`)**، و**الاستعادة الكاملة (`Restore`)** بترتيب طوبولوجي للجداول يحترم المفاتيح الأجنبية عبر MySQL وSQLite مع أخذ نسخة أمان تلقائية (`PRE-RST`) قبل أي استعادة.
+  - إضافة إعدادات التحكم في **دورية النسخ التلقائي** (`hourly`, `every_6_hours`, `every_12_hours`, `daily`, `weekly`, `manual`)، **عدد النسخ المحتفظ بها (`Retention Count`)** مع الحذف التلقائي للأقدم، وأمر `php artisan ops:backup-check` المجدول في [routes/console.php](routes/console.php).
+- **مركز الترحيلات وبصمات الملفات لاكتشاف تعديلات وترقيات الإصدارات ([MigrationFingerprint.php](app/Models/MigrationFingerprint.php))**:
+  - مسح تلقائي لملفات `database/migrations/*.php` ومقارنتها بجدول `migrations` وبصمة `SHA-256` المسجلة في جدول `migration_fingerprints`.
+  - تمييز فوري للملفات **الجديدة (`Pending`)**، **المعدّلة بعد التنفيذ (`Modified ⚠️`)**، غير المختومة (`Unbaselined`)، والمفقودة، مع إتاحة **تنفيذ الترحيلات الجديدة مع نسخة أمان تلقائية** أو **إعادة تطبيق الملفات المعدّلة (`Re-apply`)** أو اعتماد بصمتها عبر بوابة المدير الفائق [system.blade.php](resources/views/super-admin/system.blade.php).
+- **اختبارات القبول الآلية**: إضافة [BackupAndMigrationCenterTest.php](tests/Feature/BackupAndMigrationCenterTest.php) (`17` اختباراً / `171` تحققاً عبر Pest 4).
 
 ### `v1.2.0` — إعادة بناء شاشة تسجيل الدخول `Lamp Login V5` (2026-12-13)
 - **مطابقة بصرية وتفاعلية 100% لحزمة `ui/lamp-login-v5`** مع دعم العربية `RTL` في [lamp-login-v5.css](resources/css/lamp-login-v5.css)، [lamp-login-v5.js](resources/js/lamp-login-v5.js)، و[lamp-login.blade.php](resources/views/components/glass/lamp-login.blade.php):

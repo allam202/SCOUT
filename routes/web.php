@@ -61,6 +61,15 @@ Route::prefix('super-admin')
         Route::post('/accounts/{user}/status', [SuperAdminController::class, 'toggleUserStatus'])->name('accounts.status');
         Route::get('/system', [SuperAdminController::class, 'system'])->name('system');
         Route::post('/backups', [SuperAdminController::class, 'createBackup'])->name('backups.store');
+        Route::post('/backups/settings', [SuperAdminController::class, 'updateBackupSettings'])->name('backups.settings');
+        Route::post('/backups/run-scheduled', [SuperAdminController::class, 'runScheduledBackupNow'])->name('backups.run-scheduled');
+        Route::get('/backups/{backup}/download', [SuperAdminController::class, 'downloadBackup'])->name('backups.download');
+        Route::post('/backups/{backup}/verify', [SuperAdminController::class, 'verifyBackup'])->name('backups.verify');
+        Route::post('/backups/{backup}/restore', [SuperAdminController::class, 'restoreBackup'])->name('backups.restore');
+        Route::post('/migrations/baseline', [SuperAdminController::class, 'baselineMigrations'])->name('migrations.baseline');
+        Route::post('/migrations/run', [SuperAdminController::class, 'runPendingMigrations'])->name('migrations.run');
+        Route::post('/migrations/{migration}/reapply', [SuperAdminController::class, 'reapplyMigration'])->name('migrations.reapply');
+        Route::post('/migrations/{migration}/seal', [SuperAdminController::class, 'sealMigration'])->name('migrations.seal');
         Route::post('/automations/{rule}/run', [SuperAdminController::class, 'runAutomation'])->name('automations.run');
     });
 

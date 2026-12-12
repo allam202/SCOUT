@@ -3,45 +3,261 @@
         ['label' => 'لوحة التحكم والصحة', 'href' => route('super-admin.index'), 'active' => false, 'icon' => '◉'],
         ['label' => 'سجل الميزات M01–M41', 'href' => route('super-admin.features'), 'active' => false, 'icon' => '⚙'],
         ['label' => 'الحسابات والصلاحيات', 'href' => route('super-admin.accounts'), 'active' => false, 'icon' => '👤'],
-        ['label' => 'النظام والنسخ والأتمتة', 'href' => route('super-admin.system'), 'active' => true, 'icon' => '🛡'],
+        ['label' => 'النسخ والترحيلات والأتمتة', 'href' => route('super-admin.system'), 'active' => true, 'icon' => '🛡'],
     ];
+
+    $pendingCount = $migrationItems->where('status', 'pending')->count();
+    $modifiedCount = $migrationItems->where('status', 'modified')->count();
+    $unbaselinedCount = $migrationItems->where('status', 'unbaselined')->count();
+    $syncedCount = $migrationItems->where('status', 'synced')->count();
 @endphp
 
-<x-layouts.glass title="العمليات والنسخ والأتمتة" activePortal="super_admin" :navItems="$navItems">
+<x-layouts.glass title="النسخ الاحتياطية والترحيلات والأتمتة" activePortal="super_admin" :navItems="$navItems">
     <div class="page-head">
         <div>
-            <h1>الصحة التشغيلية والنسخ الاحتياطية والأتمتة (OPS)</h1>
-            <p class="page-sub">النسخ الاحتياطية المشفرة بالتحقق، قواعد الأتمتة الـ 28 (§72)، الترحيلات، وسجل الرقابة.</p>
+            <h1>مركز النسخ الاحتياطي، الترحيلات ببصمة SHA-256، والأتمتة (OPS)</h1>
+            <p class="page-sub">أخذ وتحميل واستعادة النسخ الاحتياطية الكاملة، جدولة الحفظ التلقائي، ومراقبة ملفات الترحيل الجديدة والمعدّلة بعد رفع الإصدارات.</p>
         </div>
         <div class="page-actions">
             <form method="POST" action="{{ route('super-admin.backups.store') }}">
                 @csrf
                 <button type="submit" class="btn accent">إنشاء نسخة احتياطية الآن</button>
             </form>
+            <form method="POST" action="{{ route('super-admin.backups.run-scheduled') }}">
+                @csrf
+                <button type="submit" class="btn dark">تشغيل النسخ المجدول</button>
+            </form>
         </div>
     </div>
 
     <div class="bento">
-        <section class="s6 card space-y-3">
-            <h2 class="text-lg font-bold">سجل النسخ الاحتياطية</h2>
+        {{-- KPI Cards --}}
+        <div class="s3 kpi revenue">
+            <div class="kpi-top"><span class="kpi-ic">💾</span><span class="badge">{{ $backupConfig['frequency'] }}</span></div>
+            <div class="kpi-num tabular">{{ $backups->count() }} / {{ $backupConfig['retention_count'] }}</div>
+            <div class="kpi-foot"><strong>النسخ المحفوظة / حد الاحتفاظ</strong><small>يُحذف الأقدم تلقائياً عند تجاوز الحد</small></div>
+        </div>
+        <div class="s3 kpi">
+            <div class="kpi-top"><span class="kpi-ic">📦</span><span class="status {{ $pendingCount > 0 ? 'warn' : 'on' }}">{{ $pendingCount > 0 ? 'جديد' : 'محدّث' }}</span></div>
+            <div class="kpi-num tabular">{{ $pendingCount }}</div>
+            <div class="kpi-foot"><strong>ترحيلات جديدة بانتظار التنفيذ</strong><small>تظهر فوراً بعد فك ضغط أي إصدار</small></div>
+        </div>
+        <div class="s3 kpi">
+            <div class="kpi-top"><span class="kpi-ic">🧬</span><span class="status {{ $modifiedCount > 0 ? 'late' : 'on' }}">{{ $modifiedCount > 0 ? 'تحذير بصمة' : 'متطابق' }}</span></div>
+            <div class="kpi-num tabular">{{ $modifiedCount }}</div>
+            <div class="kpi-foot"><strong>ملفات ترحيل معدّلة على القرص</strong><small>{{ $syncedCount }} مطابقة · {{ $unbaselinedCount }} دون بصمة</small></div>
+        </div>
+        <div class="s3 kpi">
+            <div class="kpi-top"><span class="kpi-ic">🛡</span><span class="status {{ $incidents->isNotEmpty() ? 'late' : 'on' }}">{{ $incidents->count() }} حوادث</span></div>
+            <div class="kpi-num tabular">{{ $automations->count() }}</div>
+            <div class="kpi-foot"><strong>قواعد الأتمتة النشطة</strong><small>مراقبة مستمرة لأي فشل ترحيل أو نسخة</small></div>
+        </div>
+
+        {{-- Backup Settings & Schedule Control --}}
+        <section class="s4 card space-y-4">
+            <h2 class="text-lg font-bold">إعدادات جدولة والاحتفاظ بالنسخ</h2>
+            <form method="POST" action="{{ route('super-admin.backups.settings') }}" class="space-y-3 text-xs">
+                @csrf
+                <div class="field">
+                    <label class="block font-bold mb-1">تكرار النسخ الاحتياطي التلقائي</label>
+                    <select name="frequency" class="glass-input">
+                        @foreach([
+                            'hourly' => 'كل ساعة',
+                            'every_6_hours' => 'كل 6 ساعات',
+                            'every_12_hours' => 'كل 12 ساعة',
+                            'daily' => 'يومياً',
+                            'weekly' => 'أسبوعياً',
+                            'manual' => 'يدوي فقط',
+                        ] as $freqVal => $freqLabel)
+                            <option value="{{ $freqVal }}" {{ $backupConfig['frequency'] === $freqVal ? 'selected' : '' }}>{{ $freqLabel }}</option>
+                        @endforeach
+                    </select>
+                </div>
+
+                <div class="field">
+                    <label class="block font-bold mb-1">عدد النسخ المحتفظ بها (Retention Count)</label>
+                    <input type="number" name="retention_count" min="1" max="100" value="{{ $backupConfig['retention_count'] }}" class="glass-input tabular" required>
+                    <small class="text-[var(--muted)] block mt-1">عند إنشاء نسخة تتجاوز هذا العدد يتم حذف الأقدم تلقائياً.</small>
+                </div>
+
+                <label class="flex items-center gap-2 p-3 rounded-2xl bg-white/60 border border-[var(--line)] cursor-pointer">
+                    <input type="checkbox" name="auto_backup_before_migration" value="1" {{ $backupConfig['auto_backup_before_migration'] ? 'checked' : '' }}>
+                    <span>أخذ نسخة احتياطية أمان تلقائياً قبل أي ترحيل جديد</span>
+                </label>
+
+                <button type="submit" class="btn accent w-full">حفظ سياسة النسخ الاحتياطي</button>
+            </form>
+
+            @if($backupConfig['last_auto_backup_at'])
+                <div class="text-[11px] text-[var(--muted)] pt-2 border-t border-black/10 tabular">
+                    آخر تشغيل تلقائي: {{ \Carbon\Carbon::parse($backupConfig['last_auto_backup_at'])->format('Y-m-d H:i') }}
+                </div>
+            @endif
+        </section>
+
+        {{-- Backups History + Download + Verify + Real Restore --}}
+        <section class="s8 card space-y-3">
+            <div class="flex items-center justify-between flex-wrap gap-2">
+                <h2 class="text-lg font-bold">سجل النسخ الاحتياطية (تحميل / تحقق / استعادة)</h2>
+            </div>
             <div class="glass-table-wrap">
                 <table class="glass-table text-xs">
-                    <thead><tr><th>اسم النسخة</th><th>النطاق</th><th>الحالة</th><th>التاريخ</th></tr></thead>
+                    <thead>
+                        <tr>
+                            <th>النسخة وبصمة SHA-256</th>
+                            <th>الحجم والنطاق</th>
+                            <th>الحالة</th>
+                            <th>الإجراءات</th>
+                        </tr>
+                    </thead>
                     <tbody>
                         @forelse($backups as $b)
                             <tr>
-                                <td class="mono-id">{{ $b->backup_name }}</td>
-                                <td>{{ $b->scope }}</td>
-                                <td><span class="status on">{{ $b->status }}</span></td>
-                                <td class="tabular">{{ $b->verified_at?->format('Y-m-d H:i') }}</td>
+                                <td>
+                                    <strong class="block mono-id">{{ $b->backup_name }}</strong>
+                                    <span class="mono-id text-[10px] text-[var(--muted)]">{{ \Illuminate\Support\Str::limit($b->checksum ?? '—', 18) }}</span>
+                                    <span class="block text-[10px] text-[var(--faint)] tabular">{{ $b->created_at?->format('Y-m-d H:i') }}</span>
+                                </td>
+                                <td class="tabular">
+                                    <strong>{{ number_format($b->size_bytes / 1024, 1) }} KB</strong>
+                                    <span class="block text-[11px] text-[var(--muted)]">{{ $b->scope }}</span>
+                                </td>
+                                <td>
+                                    <span class="status {{ $b->status === 'verified' ? 'on' : ($b->status === 'corrupted' || $b->status === 'missing' ? 'late' : 'warn') }}">
+                                        {{ $b->status }}
+                                    </span>
+                                    @if($b->last_restore_tested_at)
+                                        <span class="block text-[10px] text-[var(--muted)] tabular">فُحص: {{ $b->last_restore_tested_at->format('m-d H:i') }}</span>
+                                    @endif
+                                </td>
+                                <td>
+                                    <div class="flex flex-wrap gap-1.5">
+                                        <a href="{{ route('super-admin.backups.download', $b) }}" class="btn glass sm">تحميل</a>
+                                        <form method="POST" action="{{ route('super-admin.backups.verify', $b) }}">
+                                            @csrf
+                                            <button type="submit" class="btn glass sm">فحص</button>
+                                        </form>
+                                        <form method="POST" action="{{ route('super-admin.backups.restore', $b) }}" onsubmit="return confirm('سيتم أخذ نسخة أمان حالية ثم استعادة بيانات النظام من هذه النسخة. هل تريد المتابعة؟');">
+                                            @csrf
+                                            <button type="submit" class="btn danger sm">استعادة</button>
+                                        </form>
+                                    </div>
+                                </td>
                             </tr>
                         @empty
-                            <tr><td colspan="4" class="text-center text-[var(--muted)]">لم يتم أخذ نسخة بعد.</td></tr>
+                            <tr><td colspan="4" class="text-center text-[var(--muted)]">لم يتم أخذ نسخة احتياطية فعلية بعد.</td></tr>
                         @endforelse
                     </tbody>
                 </table>
             </div>
         </section>
+
+        {{-- Release Migrations Inspector with SHA-256 Fingerprints --}}
+        <section class="s12 card space-y-4">
+            <div class="flex items-center justify-between flex-wrap gap-3">
+                <div>
+                    <h2 class="text-lg font-bold">مركز الترحيلات وبصمات الملفات (Release Migrations Inspector)</h2>
+                    <p class="text-xs text-[var(--muted)]">
+                        يعرض كل ملفات الترحيل في <code>database/migrations</code> ويقارن بصمة <code>SHA-256</code> الحالية على القرص بالبصمة المسجلة عند الترحيل لاكتشاف أي ملف جديد أو معدّل.
+                    </p>
+                </div>
+                <div class="flex flex-wrap gap-2">
+                    @if($unbaselinedCount > 0)
+                        <form method="POST" action="{{ route('super-admin.migrations.baseline') }}">
+                            @csrf
+                            <button type="submit" class="btn glass sm">تثبيت بصمات الملفات السابقة ({{ $unbaselinedCount }})</button>
+                        </form>
+                    @endif
+                    <form method="POST" action="{{ route('super-admin.migrations.run') }}">
+                        @csrf
+                        <button type="submit" class="btn accent sm">
+                            تنفيذ الترحيلات الجديدة الآن ({{ $pendingCount }})
+                        </button>
+                    </form>
+                </div>
+            </div>
+
+            <div class="glass-table-wrap">
+                <table class="glass-table text-xs">
+                    <thead>
+                        <tr>
+                            <th>ملف الترحيل</th>
+                            <th>البصمة الحالية / المسجلة</th>
+                            <th>الدفعة والحجم</th>
+                            <th>الحالة</th>
+                            <th>المعالجة</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @foreach($migrationItems as $mig)
+                            @php
+                                $badgeClass = match($mig['status']) {
+                                    'synced' => 'on',
+                                    'pending' => 'warn',
+                                    'modified', 'missing_from_disk' => 'late',
+                                    default => 'busy',
+                                };
+                            @endphp
+                            <tr>
+                                <td>
+                                    <strong class="block mono-id">{{ $mig['file_name'] }}</strong>
+                                    @if($mig['modified_at'])
+                                        <span class="text-[10px] text-[var(--muted)] tabular">تعديل القرص: {{ $mig['modified_at'] }}</span>
+                                    @endif
+                                </td>
+                                <td class="mono-id text-[10px]">
+                                    <div>القرص: {{ $mig['disk_hash'] ? substr($mig['disk_hash'], 0, 16).'…' : 'غير موجود' }}</div>
+                                    <div class="text-[var(--muted)]">المسجل: {{ $mig['recorded_hash'] ? substr($mig['recorded_hash'], 0, 16).'…' : '—' }}</div>
+                                </td>
+                                <td class="tabular">
+                                    <div>Batch: <strong>{{ $mig['batch'] ?? '—' }}</strong></div>
+                                    <div class="text-[var(--muted)]">{{ number_format($mig['file_size'] / 1024, 1) }} KB</div>
+                                </td>
+                                <td><span class="status {{ $badgeClass }}">{{ $mig['status_label'] }}</span></td>
+                                <td>
+                                    <div class="flex flex-wrap gap-1.5">
+                                        @if($mig['status'] === 'modified')
+                                            <form method="POST" action="{{ route('super-admin.migrations.reapply', $mig['name']) }}" onsubmit="return confirm('إعادة تطبيق الملف المعدّل ستُنشئ نسخة أمان ثم تنفذ migrate:refresh لهذا الملف فقط. متابعة؟');">
+                                                @csrf
+                                                <button type="submit" class="btn danger sm">إعادة تطبيق المعدّل</button>
+                                            </form>
+                                            <form method="POST" action="{{ route('super-admin.migrations.seal', $mig['name']) }}">
+                                                @csrf
+                                                <button type="submit" class="btn glass sm">اعتماد البصمة الحالية</button>
+                                            </form>
+                                        @elseif($mig['status'] === 'unbaselined')
+                                            <form method="POST" action="{{ route('super-admin.migrations.seal', $mig['name']) }}">
+                                                @csrf
+                                                <button type="submit" class="btn glass sm">حفظ البصمة</button>
+                                            </form>
+                                        @elseif($mig['status'] === 'pending')
+                                            <span class="text-[var(--muted)]">يُنفّذ بالزر العلوي ↑</span>
+                                        @else
+                                            <span class="text-[var(--green)]">✓ متزامن</span>
+                                        @endif
+                                    </div>
+                                </td>
+                            </tr>
+                        @endforeach
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+        @if($incidents->isNotEmpty())
+            <section class="s12 card space-y-3 border-red-400/50">
+                <h2 class="text-lg font-bold text-red-700">تنبيهات وحوادث النظام المفتوحة</h2>
+                @foreach($incidents as $inc)
+                    <div class="pcard text-xs space-y-1">
+                        <strong class="text-sm text-red-700">{{ $inc->title_ar }}</strong>
+                        <p>{{ $inc->details }}</p>
+                        @if($inc->resolution_steps)
+                            <p class="text-[var(--muted)]"><strong>خطة المعالجة:</strong> {{ $inc->resolution_steps }}</p>
+                        @endif
+                    </div>
+                @endforeach
+            </section>
+        @endif
 
         <section class="s6 card space-y-3">
             <h2 class="text-lg font-bold">قواعد الأتمتة وشرط الإيقاف (§72)</h2>
@@ -63,22 +279,21 @@
             </div>
         </section>
 
-        <section class="s12 card space-y-3">
-            <h2 class="text-lg font-bold">سجل الرقابة الكامل (Audit Log)</h2>
-            <div class="glass-table-wrap">
+        <section class="s6 card space-y-3">
+            <h2 class="text-lg font-bold">سجل عمليات الترحيل والرقابة</h2>
+            <div class="glass-table-wrap max-h-96 overflow-y-auto">
                 <table class="glass-table text-xs">
-                    <thead><tr><th>العملية</th><th>المستخدم</th><th>الملخص</th><th>IP</th><th>التوقيت</th></tr></thead>
+                    <thead><tr><th>العملية</th><th>المستخدم</th><th>الملخص</th><th>التوقيت</th></tr></thead>
                     <tbody>
                         @forelse($audits as $log)
                             <tr>
                                 <td class="mono-id">{{ $log->action }}</td>
                                 <td>{{ $log->actor?->name ?? 'النظام' }}</td>
                                 <td>{{ $log->reason ?? '—' }}</td>
-                                <td class="mono-id">{{ $log->ip_address ?? '—' }}</td>
                                 <td class="tabular">{{ $log->occurred_at?->format('Y-m-d H:i:s') }}</td>
                             </tr>
                         @empty
-                            <tr><td colspan="5" class="text-center text-[var(--muted)]">لا توجد سجلات بعد.</td></tr>
+                            <tr><td colspan="4" class="text-center text-[var(--muted)]">لا توجد سجلات بعد.</td></tr>
                         @endforelse
                     </tbody>
                 </table>

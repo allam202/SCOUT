@@ -6,8 +6,11 @@ use App\Enums\RoleKey;
 use App\Enums\UserStatus;
 use App\Models\AuditLog;
 use App\Models\AutomationRule;
+use App\Models\MigrationLog;
+use App\Models\ScheduledJobRun;
 use App\Models\SystemBackup;
 use App\Models\SystemFeature;
+use App\Models\SystemIncident;
 use App\Models\Unit;
 use App\Models\UnitFeatureOverride;
 use App\Models\User;
@@ -15,20 +18,24 @@ use App\Models\UserInvitation;
 use App\Models\UserRole;
 use App\Services\AuditService;
 use App\Services\FeatureRegistryService;
+use App\Services\OpsBackupAndMigrationService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class SuperAdminController extends Controller
 {
     public function __construct(
         private FeatureRegistryService $features,
         private AuditService $audit,
+        private OpsBackupAndMigrationService $ops,
     ) {}
 
     public function index(): View
@@ -218,31 +225,128 @@ class SuperAdminController extends Controller
     public function system(): View
     {
         return view('super-admin.system', [
-            'backups' => SystemBackup::with('creator')->latest()->limit(15)->get(),
+            'backups' => SystemBackup::with('creator')->latest()->limit(50)->get(),
+            'backupConfig' => $this->ops->getBackupConfig(),
+            'migrationItems' => $this->ops->inspectMigrations(),
+            'migrationLogs' => MigrationLog::latest()->limit(15)->get(),
+            'incidents' => SystemIncident::where('status', 'open')->latest()->limit(10)->get(),
+            'scheduledRuns' => ScheduledJobRun::latest()->limit(10)->get(),
             'automations' => AutomationRule::with('executions')->orderBy('rule_key')->get(),
             'audits' => AuditLog::with('actor')->latest('occurred_at')->limit(40)->get(),
-            'migrations' => Schema::hasTable('migrations') ? DB::table('migrations')->orderByDesc('id')->limit(20)->get() : collect(),
         ]);
     }
 
     public function createBackup(Request $request): RedirectResponse
     {
-        $name = 'BKP-'.now()->format('Ymd-His');
-        $backup = SystemBackup::create([
-            'backup_name' => $name,
-            'scope' => 'full_database_and_docs',
-            'storage_disk' => 'local',
-            'file_path' => "storage/app/backups/ummah-{$name}.json",
-            'size_bytes' => 0,
-            'checksum' => hash('sha256', now()->toIso8601String().Str::random(12)),
-            'status' => 'verified',
-            'verified_at' => now(),
-            'created_by' => $request->user()->id,
+        $backup = $this->ops->createBackup($request->user(), 'full_database');
+
+        return back()->with('status', "تم إنشاء وحفظ النسخة الاحتياطية ({$backup->backup_name}) بحجم ".number_format($backup->size_bytes / 1024, 1).' KB.');
+    }
+
+    public function updateBackupSettings(Request $request): RedirectResponse
+    {
+        $validated = $request->validate([
+            'frequency' => ['required', 'in:hourly,every_6_hours,every_12_hours,daily,weekly,manual'],
+            'retention_count' => ['required', 'integer', 'min:1', 'max:100'],
+            'auto_backup_before_migration' => ['nullable', 'boolean'],
         ]);
 
-        $this->audit->log('ops.backup_created', $request->user(), $backup, 'إنشاء نسخة احتياطية كاملة');
+        $this->ops->updateBackupConfig([
+            ...$validated,
+            'auto_backup_before_migration' => $request->boolean('auto_backup_before_migration'),
+        ], $request->user());
 
-        return back()->with('status', "تم إنشاء سجل النسخة الاحتياطية ({$backup->backup_name}).");
+        return back()->with('status', 'تم حفظ إعدادات دورية النسخ والاحتفاظ بنجاح.');
+    }
+
+    public function downloadBackup(Request $request, SystemBackup $backup): StreamedResponse|RedirectResponse
+    {
+        $disk = Storage::disk($backup->storage_disk);
+        if (! $disk->exists($backup->file_path)) {
+            return back()->withErrors(['backup' => 'ملف هذه النسخة الاحتياطية غير موجود على الخادم حالياً.']);
+        }
+
+        $this->audit->log('ops.backup_downloaded', $request->user(), $backup, "تحميل النسخة الاحتياطية ({$backup->backup_name})");
+
+        return $disk->download($backup->file_path, "{$backup->backup_name}.json", [
+            'Content-Type' => 'application/json; charset=UTF-8',
+        ]);
+    }
+
+    public function verifyBackup(SystemBackup $backup): RedirectResponse
+    {
+        try {
+            $this->ops->verifyBackup($backup);
+        } catch (ValidationException $e) {
+            return back()->withErrors($e->errors());
+        }
+
+        return back()->with('status', "تم التحقق من سلامة النسخة ({$backup->backup_name}) ومطابقة بصمتها بنجاح.");
+    }
+
+    public function restoreBackup(Request $request, SystemBackup $backup): RedirectResponse
+    {
+        try {
+            $safety = $this->ops->restoreBackup($backup, $request->user());
+        } catch (ValidationException $e) {
+            return back()->withErrors($e->errors());
+        }
+
+        return back()->with('status', "تمت استعادة البيانات من ({$backup->backup_name}) بنجاح، مع حفظ نسخة أمان قبل الاستعادة باسم ({$safety->backup_name}).");
+    }
+
+    public function runScheduledBackupNow(): RedirectResponse
+    {
+        $backup = $this->ops->runScheduledBackupIfDue(true);
+
+        return back()->with('status', $backup
+            ? "تم تشغيل النسخ الاحتياطي المجدول وإنشاء ({$backup->backup_name})."
+            : 'لم يتم إنشاء نسخة جديدة.');
+    }
+
+    public function baselineMigrations(Request $request): RedirectResponse
+    {
+        $count = $this->ops->baselineExecutedMigrations($request->user());
+
+        return back()->with('status', "تم اعتماد وتثبيت البصمة المرجعية (SHA-256) لـ {$count} ملف ترحيل منفّذ.");
+    }
+
+    public function runPendingMigrations(Request $request): RedirectResponse
+    {
+        try {
+            $result = $this->ops->runPendingMigrations($request->user());
+        } catch (ValidationException $e) {
+            return back()->withErrors($e->errors());
+        }
+
+        $count = count($result['executed']);
+        $note = $result['backup'] ? " (مع نسخة أمان: {$result['backup']->backup_name})" : '';
+
+        return back()->with('status', $count > 0
+            ? "تم تنفيذ {$count} ملفات ترحيل جديدة وتسجيل بصماتها بنجاح{$note}."
+            : 'جميع ملفات الترحيل منفّذة بالفعل.');
+    }
+
+    public function reapplyMigration(Request $request, string $migration): RedirectResponse
+    {
+        try {
+            $this->ops->reapplyModifiedMigration($migration, $request->user());
+        } catch (ValidationException $e) {
+            return back()->withErrors($e->errors());
+        }
+
+        return back()->with('status', "تمت إعادة تطبيق ملف الترحيل المعدّل ({$migration}) وتحديث بصمته.");
+    }
+
+    public function sealMigration(Request $request, string $migration): RedirectResponse
+    {
+        try {
+            $this->ops->sealMigrationFingerprint($migration, $request->user());
+        } catch (ValidationException $e) {
+            return back()->withErrors($e->errors());
+        }
+
+        return back()->with('status', "تم اعتماد وتحديث البصمة المرجعية لملف ({$migration}).");
     }
 
     public function runAutomation(Request $request, AutomationRule $rule): RedirectResponse

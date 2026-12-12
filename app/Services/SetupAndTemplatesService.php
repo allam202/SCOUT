@@ -25,6 +25,7 @@ class SetupAndTemplatesService
     public function __construct(
         private FeatureRegistryService $features,
         private AuditService $audit,
+        private OpsBackupAndMigrationService $ops,
     ) {}
 
     public function isSystemInitialized(): bool
@@ -130,6 +131,7 @@ class SetupAndTemplatesService
             $profile = $input['operating_profile'] ?? 'org_foundation';
             $this->features->applyOperatingProfile($profile, $superAdmin);
             $this->seedAutomationRulesCatalog();
+            $this->ops->baselineExecutedMigrations($superAdmin);
 
             if (! empty($input['apply_optional_templates'])) {
                 $this->applyOptionalReferenceTemplates($group, $superAdmin);
