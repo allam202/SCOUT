@@ -1,0 +1,199 @@
+@php
+    $navItems = [
+        ['label' => 'قمرة القيادة اليومية', 'href' => route('leader.index'), 'active' => false, 'icon' => '🧭'],
+        ['label' => 'التنفيذ الحي والحضور', 'href' => route('leader.meetings.live', $meeting), 'active' => true, 'icon' => '⏱'],
+        ['label' => 'المهام والتكليفات', 'href' => route('leader.tasks'), 'active' => false, 'icon' => '✓'],
+        ['label' => 'الأفراد والبطاقات', 'href' => route('leader.roster'), 'active' => false, 'icon' => '🪪'],
+    ];
+    $unitId = $meeting->unit_id;
+@endphp
+
+<x-layouts.glass :title="'التنفيذ الحي: ' . $meeting->title_ar" activePortal="leader" :navItems="$navItems">
+    <div class="page-head">
+        <div>
+            <h1>{{ $meeting->title_ar }}</h1>
+            <p class="page-sub">{{ $meeting->unit?->name_ar }} · <span class="tabular">{{ $meeting->starts_at?->format('Y-m-d H:i') }}</span> · الحالة: <strong>{{ $meeting->status->value }}</strong></p>
+        </div>
+        <div class="page-actions">
+            @if(! $session && $features->isEnabled('M07', $unitId))
+                <form method="POST" action="{{ route('leader.meetings.open-attendance', $meeting) }}">
+                    @csrf
+                    <button type="submit" class="btn accent">فتح جلسة الحضور الميداني</button>
+                </form>
+            @elseif($session && $session->status === 'open')
+                <form method="POST" action="{{ route('leader.attendance.close', $session) }}">
+                    @csrf
+                    <button type="submit" class="btn dark">إغلاق جلسة الحضور وتثبيت الغياب</button>
+                </form>
+            @endif
+        </div>
+    </div>
+
+    <div class="bento">
+        @if($session)
+            <section class="s7 card space-y-4">
+                <div class="flex items-center justify-between flex-wrap gap-2">
+                    <h2 class="text-lg font-bold">الحضور المتعدد (يدوي / QR / NFC / رمز مؤقت / عريف)</h2>
+                    @if($session->temp_code)
+                        <span class="badge accent mono-id">رمز الحضور المؤقت (M10): {{ $session->temp_code }}</span>
+                    @endif
+                </div>
+
+                @if($session->status === 'open')
+                    <form method="POST" action="{{ route('leader.attendance.record', $session) }}" class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                        @csrf
+                        <div class="field">
+                            <label class="block font-bold mb-1">وسيلة التسجيل</label>
+                            <select name="method">
+                                @if($features->isEnabled('M07', $unitId))<option value="manual">يدوي من القائد (M07)</option>@endif
+                                @if($features->isEnabled('M08', $unitId))<option value="qr">مسح رمز بطاقة QR (M08)</option>@endif
+                                @if($features->isEnabled('M09', $unitId))<option value="nfc">تمرير بطاقة NFC (M09)</option>@endif
+                                @if($features->isEnabled('M10', $unitId))<option value="temp_code">الرمز المؤقت (M10)</option>@endif
+                                <option value="patrol_leader">حصر عريف الطليعة</option>
+                            </select>
+                        </div>
+                        <div class="field">
+                            <label class="block font-bold mb-1">الفرد (للتسجيل اليدوي / العريف)</label>
+                            <select name="person_id">
+                                <option value="">— اختياري عند المسح ببطاقة —</option>
+                                @foreach($rosterMembers as $m)
+                                    <option value="{{ $m->id }}">{{ $m->full_name_ar }}</option>
+                                @endforeach
+                            </select>
+                        </div>
+                        <div class="field">
+                            <label class="block font-bold mb-1">رمز QR أو NFC UID (عند المسح)</label>
+                            <input type="text" name="card_identifier" placeholder="QR token أو NFC UID">
+                        </div>
+                        <div class="field">
+                            <label class="block font-bold mb-1">الرمز المؤقت أو الاتجاه</label>
+                            <div class="flex gap-2">
+                                <input type="text" name="temp_code" placeholder="الرمز المؤقت">
+                                <select name="direction" class="w-24"><option value="in">دخول</option><option value="out">انصراف</option></select>
+                            </div>
+                        </div>
+                        <div class="sm:col-span-2">
+                            <button type="submit" class="btn accent w-full">تثبيت حركة الحضور</button>
+                        </div>
+                    </form>
+                @endif
+
+                <div class="glass-table-wrap">
+                    <table class="glass-table text-xs">
+                        <thead><tr><th>العضو</th><th>الحالة</th><th>الوسيلة</th><th>وقت الدخول</th></tr></thead>
+                        <tbody>
+                            @foreach($session->records as $rec)
+                                <tr>
+                                    <td><strong>{{ $rec->person?->full_name_ar }}</strong></td>
+                                    <td><span class="status {{ in_array($rec->status->value, ['present_on_time', 'absent_excused', 'exempt'], true) ? 'on' : ($rec->status->value === 'late' ? 'warn' : 'late') }}">{{ $rec->status->label() }}</span></td>
+                                    <td>{{ $rec->check_in_method ?? '—' }}</td>
+                                    <td class="tabular">{{ $rec->checked_in_at?->format('H:i') ?? '—' }}</td>
+                                </tr>
+                            @endforeach
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+
+            <section class="s5 card space-y-4">
+                <h2 class="text-lg font-bold">التمام والتحقق من تسليم القُصّر</h2>
+                <form method="POST" action="{{ route('leader.meetings.roll-call', $meeting) }}" class="flex gap-2">
+                    @csrf
+                    <input type="text" name="round_name_ar" value="تمام منتصف اللقاء" class="glass-input flex-1">
+                    <button type="submit" class="btn dark sm">بدء جولة تمام</button>
+                </form>
+
+                @foreach($meeting->rollCallRounds as $round)
+                    <div class="pcard space-y-2 text-xs">
+                        <strong>{{ $round->round_name_ar }}</strong>
+                        @foreach($round->entries as $entry)
+                            <div class="flex items-center justify-between">
+                                <span>{{ $entry->person?->full_name_ar }}</span>
+                                @if($entry->is_verified)
+                                    <span class="status on">موجود</span>
+                                @else
+                                    <form method="POST" action="{{ route('leader.roll-call.verify', $entry) }}">
+                                        @csrf
+                                        <button type="submit" class="btn glass sm">تأكيد</button>
+                                    </form>
+                                @endif
+                            </div>
+                        @endforeach
+                    </div>
+                @endforeach
+
+                <hr class="border-black/10">
+                <h3 class="text-sm font-bold">تسليم طفل آمن عند الانصراف</h3>
+                <form method="POST" action="{{ route('leader.attendance.handover', $session) }}" class="space-y-2 text-xs">
+                    @csrf
+                    <select name="child_person_id" class="glass-input" required>
+                        @foreach($rosterMembers as $m)<option value="{{ $m->id }}">{{ $m->full_name_ar }}</option>@endforeach
+                    </select>
+                    <select name="recipient_person_id" class="glass-input" required>
+                        @foreach($handoverRecipients as $r)<option value="{{ $r->id }}">{{ $r->full_name_ar }}</option>@endforeach
+                    </select>
+                    <input type="hidden" name="verification_method" value="guardian_registry">
+                    <button type="submit" class="btn glass w-full">التحقق من ولي الأمر وتوثيق التسليم</button>
+                </form>
+            </section>
+        @endif
+
+        <section class="s6 card space-y-3">
+            <h2 class="text-lg font-bold">فقرات اللقاء وتوثيق التنفيذ الفعلي</h2>
+            @foreach($meeting->segments as $seg)
+                <form method="POST" action="{{ route('leader.segments.update', $seg) }}" class="pcard space-y-2 text-xs">
+                    @csrf
+                    <div class="flex justify-between"><strong class="text-sm">{{ $seg->title_ar }}</strong><span>{{ $seg->execution_status }}</span></div>
+                    <div class="flex gap-2">
+                        <input type="number" name="actual_minutes" value="{{ $seg->actual_duration_minutes ?? $seg->planned_duration_minutes }}" class="glass-input !py-1 w-24">
+                        <input type="text" name="notes" value="{{ $seg->execution_notes }}" placeholder="ملاحظات التنفيذ أو التعذر الجزئي..." class="glass-input !py-1 flex-1" required>
+                        <button type="submit" class="btn accent sm">حفظ</button>
+                    </div>
+                </form>
+            @endforeach
+
+            @if($features->isEnabled('M38', $unitId))
+                <hr class="border-black/10">
+                <h3 class="text-sm font-bold">تفتيش الجاهزية الميدانية (M38)</h3>
+                <form method="POST" action="{{ route('leader.meetings.inspection', $meeting) }}" class="flex gap-2 text-xs">
+                    @csrf
+                    <input type="text" name="label_ar" placeholder="بند الفحص (حقيبة الإسعاف / طفاية / التهوية)" class="glass-input flex-1" required>
+                    <select name="status" class="glass-input w-28"><option value="passed">سليم</option><option value="needs_fix">ملاحظة</option><option value="failed">مرفوض</option></select>
+                    <button type="submit" class="btn glass sm">تسجيل</button>
+                </form>
+            @endif
+        </section>
+
+        <section class="s6 card space-y-3">
+            @if($features->isEnabled('M18', $unitId))
+                <h2 class="text-lg font-bold">التقييم التربوي السريع للمهارات (M18)</h2>
+                <form method="POST" action="{{ route('leader.evaluations.store') }}" class="space-y-2 text-xs">
+                    @csrf
+                    <select name="person_id" class="glass-input" required>
+                        @foreach($rosterMembers as $m)<option value="{{ $m->id }}">{{ $m->full_name_ar }}</option>@endforeach
+                    </select>
+                    <select name="skill_id" class="glass-input" required>
+                        @foreach($skills as $sk)<option value="{{ $sk->id }}">{{ $sk->title_ar }}</option>@endforeach
+                    </select>
+                    <select name="result_status" class="glass-input">
+                        <option value="mastered">متقن (Mastered)</option>
+                        <option value="in_training">قيد التدريب</option>
+                        <option value="needs_practice">يحتاج ممارسة</option>
+                        <option value="needs_reeval">يحتاج إعادة تقييم</option>
+                    </select>
+                    <input type="text" name="evidence_notes" placeholder="ملاحظة / دليل الإتقان" class="glass-input">
+                    <button type="submit" class="btn dark w-full">اعتماد التقييم الفوري</button>
+                </form>
+            @endif
+
+            @if($meeting->status->value !== 'cancelled')
+                <hr class="border-black/10">
+                <form method="POST" action="{{ route('leader.meetings.cancel', $meeting) }}" class="flex gap-2 text-xs">
+                    @csrf
+                    <input type="text" name="reason" placeholder="سبب إلغاء الاجتماع..." class="glass-input flex-1" required>
+                    <button type="submit" class="btn danger sm">إلغاء الاجتماع</button>
+                </form>
+            @endif
+        </section>
+    </div>
+</x-layouts.glass>

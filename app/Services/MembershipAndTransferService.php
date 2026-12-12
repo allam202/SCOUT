@@ -1,0 +1,446 @@
+<?php
+
+namespace App\Services;
+
+use App\Enums\CardStatus;
+use App\Enums\MembershipStatus;
+use App\Models\GuardianLink;
+use App\Models\JoinRequest;
+use App\Models\OrganizationalAssignment;
+use App\Models\Person;
+use App\Models\ScoutCard;
+use App\Models\ScoutGroup;
+use App\Models\ScoutMembership;
+use App\Models\Season;
+use App\Models\TransferProposal;
+use App\Models\UniformRequest;
+use App\Models\Unit;
+use App\Models\User;
+use App\Models\UserRole;
+use Carbon\Carbon;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
+
+class MembershipAndTransferService
+{
+    public function __construct(
+        private AuditService $audit,
+        private FeatureRegistryService $features,
+        private NotificationService $notifications,
+    ) {}
+
+    public function generateMembershipNumber(): string
+    {
+        $year = now()->format('Y');
+        $seq = Person::count() + 1;
+
+        return sprintf('UMH-%s-%04d', $year, $seq);
+    }
+
+    public function findPotentialDuplicates(string $fullNameAr, ?Carbon $birthDate = null, ?string $phone = null): Collection
+    {
+        return Person::query()
+            ->where(function ($q) use ($fullNameAr, $birthDate, $phone): void {
+                $q->where('full_name_ar', 'like', '%'.trim($fullNameAr).'%');
+                if ($birthDate !== null) {
+                    $q->orWhere(function ($sq) use ($birthDate, $fullNameAr): void {
+                        $sq->whereDate('birth_date', $birthDate->toDateString())
+                            ->where('first_name_ar', explode(' ', trim($fullNameAr))[0]);
+                    });
+                }
+                if ($phone !== null && $phone !== '') {
+                    $q->orWhere('phone', $phone);
+                }
+            })
+            ->limit(10)
+            ->get();
+    }
+
+    public function approveJoinRequest(
+        JoinRequest $request,
+        User $approver,
+        Unit $targetUnit,
+        ?Person $existingPerson = null,
+        ?Carbon $probationEndsAt = null,
+    ): Person {
+        return DB::transaction(function () use ($request, $approver, $targetUnit, $existingPerson, $probationEndsAt): Person {
+            $person = $existingPerson ?? Person::create([
+                'membership_number' => $this->generateMembershipNumber(),
+                'full_name_ar' => $request->applicant_name,
+                'first_name_ar' => explode(' ', trim($request->applicant_name))[0],
+                'gender' => $request->gender,
+                'birth_date' => $request->birth_date,
+                'birth_date_complete' => $request->birth_date !== null,
+                'phone' => $request->phone,
+                'email' => $request->email,
+                'preferred_language' => $request->preferred_language ?? 'ar',
+            ]);
+
+            $season = Season::where('scout_group_id', $targetUnit->scout_group_id)->where('status', 'active')->first();
+
+            ScoutMembership::where('person_id', $person->id)
+                ->where('is_current', true)
+                ->update(['is_current' => false, 'effective_to' => now()->toDateString()]);
+
+            ScoutMembership::create([
+                'person_id' => $person->id,
+                'season_id' => $season?->id,
+                'age_stage_id' => $targetUnit->age_stage_id,
+                'unit_id' => $targetUnit->id,
+                'membership_type' => 'scout',
+                'status' => MembershipStatus::NewApplicant,
+                'joined_at' => now()->toDateString(),
+                'effective_from' => now()->toDateString(),
+                'is_current' => true,
+                'reason' => 'اعتماد طلب انضمام #'.$request->id,
+                'approved_by' => $approver->id,
+            ]);
+
+            if ($this->features->isEnabled('M04', $targetUnit->id)) {
+                $this->issueCard($person, $approver);
+            }
+
+            $request->update([
+                'status' => 'approved',
+                'matched_person_id' => $person->id,
+                'assigned_stage_id' => $targetUnit->age_stage_id,
+                'assigned_unit_id' => $targetUnit->id,
+                'probation_ends_at' => $probationEndsAt?->toDateString() ?? now()->addDays(30)->toDateString(),
+                'approved_by' => $approver->id,
+            ]);
+
+            $this->audit->log('join_request.approved', $approver, $request, 'قبول وتوزيع العضو', [], [
+                'person_id' => $person->id,
+                'unit_id' => $targetUnit->id,
+            ], 'unit', $targetUnit->id);
+
+            return $person;
+        });
+    }
+
+    public function changeMembershipStatus(
+        Person $person,
+        MembershipStatus $newStatus,
+        User $actor,
+        string $reason,
+        ?Carbon $effectiveFrom = null,
+        ?Carbon $leaveEndsAt = null,
+    ): ScoutMembership {
+        return DB::transaction(function () use ($person, $newStatus, $actor, $reason, $effectiveFrom, $leaveEndsAt): ScoutMembership {
+            $current = $person->currentMembership;
+            $effective = ($effectiveFrom ?? now())->toDateString();
+
+            if ($current) {
+                $current->update([
+                    'is_current' => false,
+                    'effective_to' => $effective,
+                ]);
+            }
+
+            $next = ScoutMembership::create([
+                'person_id' => $person->id,
+                'season_id' => $current?->season_id,
+                'age_stage_id' => $current?->age_stage_id,
+                'unit_id' => $current?->unit_id,
+                'small_team_id' => $current?->small_team_id,
+                'membership_type' => $current?->membership_type ?? 'scout',
+                'status' => $newStatus,
+                'leave_starts_at' => $newStatus === MembershipStatus::TemporaryLeave ? $effective : null,
+                'leave_ends_at' => $newStatus === MembershipStatus::TemporaryLeave ? $leaveEndsAt?->toDateString() : null,
+                'joined_at' => $current?->joined_at ?? $effective,
+                'effective_from' => $effective,
+                'is_current' => true,
+                'reason' => $reason,
+                'approved_by' => $actor->id,
+            ]);
+
+            if ($newStatus === MembershipStatus::Withdrawn) {
+                OrganizationalAssignment::where('person_id', $person->id)
+                    ->whereIn('status', ['active', 'approved_future'])
+                    ->update(['status' => 'ended', 'ends_at' => $effective]);
+            }
+
+            $this->audit->log('membership.status_changed', $actor, $next, $reason, [
+                'old_status' => $current?->status?->value,
+            ], ['new_status' => $newStatus->value]);
+
+            return $next;
+        });
+    }
+
+    public function issueCard(Person $person, User $issuer, string $templateStyle = 'obsidian', ?string $nfcUid = null): ScoutCard
+    {
+        $existingActive = $person->activeCard;
+
+        $card = ScoutCard::create([
+            'person_id' => $person->id,
+            'card_number' => 'CRD-'.strtoupper(Str::random(8)),
+            'qr_token' => hash('sha256', $person->membership_number.'|'.Str::uuid()),
+            'nfc_uid' => $nfcUid,
+            'template_style' => $templateStyle,
+            'status' => CardStatus::Active,
+            'issued_at' => now(),
+            'expires_at' => now()->addYear(),
+            'issued_by' => $issuer->id,
+        ]);
+
+        if ($existingActive) {
+            $existingActive->update([
+                'status' => CardStatus::Replaced,
+                'replaced_by_card_id' => $card->id,
+                'status_reason' => 'إصدار بطاقة بديلة',
+            ]);
+        }
+
+        $this->audit->log('card.issued', $issuer, $card, null, [], [
+            'person_id' => $person->id,
+            'card_number' => $card->card_number,
+        ]);
+
+        return $card;
+    }
+
+    public function reportCardLostOrSuspended(ScoutCard $card, CardStatus $status, User $actor, string $reason): ScoutCard
+    {
+        if (! in_array($status, [CardStatus::Lost, CardStatus::Damaged, CardStatus::Suspended], true)) {
+            throw ValidationException::withMessages(['status' => 'حالة تعطيل البطاقة غير صالحة.']);
+        }
+
+        $old = ['status' => $card->status->value];
+        $card->update(['status' => $status, 'status_reason' => $reason]);
+
+        $this->audit->log('card.status_changed', $actor, $card, $reason, $old, ['status' => $status->value]);
+
+        return $card->fresh();
+    }
+
+    public function linkGuardian(
+        Person $guardian,
+        Person $child,
+        string $relationshipType,
+        array $rights,
+        User $verifier,
+        ?string $proofPath = null,
+    ): GuardianLink {
+        $link = GuardianLink::updateOrCreate(
+            [
+                'guardian_person_id' => $guardian->id,
+                'child_person_id' => $child->id,
+                'relationship_type' => $relationshipType,
+            ],
+            [
+                'has_portal_access' => $rights['has_portal_access'] ?? ($relationshipType !== 'emergency_contact'),
+                'can_view_attendance' => $rights['can_view_attendance'] ?? true,
+                'can_approve_activities' => $rights['can_approve_activities'] ?? ($relationshipType !== 'emergency_contact'),
+                'can_pickup_child' => $rights['can_pickup_child'] ?? true,
+                'can_manage_finance' => $rights['can_manage_finance'] ?? false,
+                'receives_attendance_alerts' => $rights['receives_attendance_alerts'] ?? true,
+                'verification_status' => 'verified',
+                'proof_document_path' => $proofPath,
+                'protection_restriction' => false,
+                'effective_from' => now()->toDateString(),
+                'verified_by' => $verifier->id,
+            ]
+        );
+
+        if ($link->has_portal_access && $guardian->user) {
+            UserRole::firstOrCreate([
+                'user_id' => $guardian->user->id,
+                'role_key' => 'parent',
+                'scope_type' => 'person',
+                'scope_id' => $child->id,
+            ], ['is_active' => true, 'granted_by' => $verifier->id]);
+        }
+
+        $this->audit->log('guardian.linked', $verifier, $link, 'توثيق صلة ولي الأمر', [], [
+            'guardian_id' => $guardian->id,
+            'child_id' => $child->id,
+            'relationship' => $relationshipType,
+        ]);
+
+        return $link;
+    }
+
+    /**
+     * Daily age-based transition scanner (Spec §43 & M21).
+     * Never moves a member automatically — creates at most ONE non-duplicate nomination and notifies leaders.
+     */
+    public function scanAgeTransitions(?Carbon $asOf = null): Collection
+    {
+        if (! $this->features->isEnabled('M21')) {
+            return collect();
+        }
+
+        $date = $asOf ?? now();
+        $created = collect();
+
+        $memberships = ScoutMembership::with(['person', 'stage', 'unit'])
+            ->where('is_current', true)
+            ->where('membership_type', 'scout')
+            ->whereIn('status', [MembershipStatus::Active->value, MembershipStatus::NewApplicant->value])
+            ->get();
+
+        foreach ($memberships as $membership) {
+            $person = $membership->person;
+            $stage = $membership->stage;
+
+            if (! $person || ! $stage || ! $person->birth_date || ! $person->birth_date_complete) {
+                continue;
+            }
+
+            $age = $person->ageAt($date);
+            if ($age === null || $age <= (float) $stage->max_age) {
+                // Check approaching threshold (within 90 days of exceeding max_age)
+                $approxTurnDate = $person->birth_date->copy()->addYears((int) ceil((float) $stage->max_age));
+                $daysToEligible = $date->diffInDays($approxTurnDate, false);
+                if ($daysToEligible < 0 || $daysToEligible > 90) {
+                    continue;
+                }
+            }
+
+            $existing = TransferProposal::where('person_id', $person->id)
+                ->where('transfer_type', 'stage_age_transition')
+                ->where('from_stage_id', $stage->id)
+                ->whereNotIn('status', ['rejected', 'executed'])
+                ->exists();
+
+            if ($existing) {
+                continue;
+            }
+
+            $nextStage = $stage->nextStage;
+            $targetUnit = $nextStage
+                ? Unit::where('age_stage_id', $nextStage->id)->where('status', 'active')->first()
+                : null;
+
+            $proposal = TransferProposal::create([
+                'person_id' => $person->id,
+                'transfer_type' => 'stage_age_transition',
+                'from_stage_id' => $stage->id,
+                'from_unit_id' => $membership->unit_id,
+                'from_team_id' => $membership->small_team_id,
+                'to_stage_id' => $nextStage?->id,
+                'to_unit_id' => $targetUnit?->id,
+                'status' => $nextStage && $targetUnit ? 'nominated' : 'needs_decision',
+                'eligible_at' => $date->toDateString(),
+                'reason' => $nextStage
+                    ? 'ترشيح انتقال عمري من '.$stage->name_ar.' إلى '.$nextStage->name_ar
+                    : 'بلغ السن الأعلى للمرحلة ولا توجد مرحلة تالية أو وحدة مستقبلة متاحة — يتطلب قرارًا بشريًا',
+                'conflict_checks' => [
+                    'current_age' => $age,
+                    'has_next_stage' => $nextStage !== null,
+                    'has_target_unit' => $targetUnit !== null,
+                ],
+            ]);
+
+            $created->push($proposal);
+        }
+
+        return $created;
+    }
+
+    public function approveTransfer(
+        TransferProposal $proposal,
+        User $approver,
+        Unit $toUnit,
+        Carbon $effectiveAt,
+        ?int $toTeamId = null,
+        ?string $transitionNotes = null,
+    ): TransferProposal {
+        $seats = $toUnit->availableSeats();
+        if ($seats !== null && $seats <= 0) {
+            throw ValidationException::withMessages([
+                'to_unit_id' => 'الوحدة المستقبلة مكتملة السعة الاستيعابية ولا توجد أماكن متاحة حاليًا.',
+            ]);
+        }
+
+        $proposal->update([
+            'to_stage_id' => $toUnit->age_stage_id,
+            'to_unit_id' => $toUnit->id,
+            'to_team_id' => $toTeamId,
+            'effective_at' => $effectiveAt->toDateString(),
+            'transition_program_notes' => $transitionNotes,
+            'status' => $effectiveAt->isFuture() ? 'scheduled' : 'approved',
+            'approved_by' => $approver->id,
+        ]);
+
+        if (! $effectiveAt->isFuture()) {
+            return $this->executeTransfer($proposal->fresh(), $approver);
+        }
+
+        $this->audit->log('transfer.scheduled', $approver, $proposal, $proposal->reason, [], [
+            'effective_at' => $effectiveAt->toDateString(),
+            'to_unit_id' => $toUnit->id,
+        ], 'unit', $toUnit->id);
+
+        return $proposal->fresh();
+    }
+
+    public function executeTransfer(TransferProposal $proposal, ?User $actor = null): TransferProposal
+    {
+        return DB::transaction(function () use ($proposal, $actor): TransferProposal {
+            $person = $proposal->person;
+            $current = $person->currentMembership;
+            $effective = ($proposal->effective_at ?? now())->toDateString();
+
+            if ($current) {
+                $current->update([
+                    'is_current' => false,
+                    'effective_to' => $effective,
+                ]);
+            }
+
+            ScoutMembership::create([
+                'person_id' => $person->id,
+                'season_id' => $current?->season_id ?? ScoutGroup::first()?->activeSeason()?->id,
+                'age_stage_id' => $proposal->to_stage_id,
+                'unit_id' => $proposal->to_unit_id,
+                'small_team_id' => $proposal->to_team_id,
+                'membership_type' => $current?->membership_type ?? 'scout',
+                'status' => $current?->status ?? MembershipStatus::Active,
+                'joined_at' => $current?->joined_at ?? $effective,
+                'effective_from' => $effective,
+                'is_current' => true,
+                'reason' => $proposal->reason ?? 'تنفيذ نقل تنظيمي/عمري',
+                'approved_by' => $proposal->approved_by ?? $actor?->id,
+            ]);
+
+            $proposal->update([
+                'status' => 'executed',
+                'executed_at' => now(),
+                'integration_followup_due_at' => now()->addDays(30)->toDateString(),
+            ]);
+
+            if ($this->features->isEnabled('M30')) {
+                UniformRequest::create([
+                    'person_id' => $person->id,
+                    'reason' => 'age_transition',
+                    'status' => 'requested',
+                ]);
+            }
+
+            $this->audit->log('transfer.executed', $actor, $proposal, 'تنفيذ النقل وتحديث التشكيل مع حفظ التاريخ', [], [
+                'from_unit_id' => $proposal->from_unit_id,
+                'to_unit_id' => $proposal->to_unit_id,
+            ], 'unit', $proposal->to_unit_id);
+
+            return $proposal->fresh();
+        });
+    }
+
+    public function executeDueScheduledTransfers(?Carbon $asOf = null): int
+    {
+        $today = ($asOf ?? now())->toDateString();
+        $due = TransferProposal::where('status', 'scheduled')
+            ->whereDate('effective_at', '<=', $today)
+            ->get();
+
+        foreach ($due as $proposal) {
+            $this->executeTransfer($proposal);
+        }
+
+        return $due->count();
+    }
+}

@@ -1,0 +1,33 @@
+/*! (c) 2026 swatlap UI. licensed  The source code is sold at swatlap UI. */
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#cfc4b6" />
+    <meta
+      name="description"
+      content="Dashboard v63 — a burgundy glass studio dashboard in React: projects, clients, invoices and time tracking, with a dock sidebar and cinematic motion."
+    />
+    <title>Dashboard v63 — Code XR</title>
+    <link rel="preload" as="image" href="./background.webp" />
+    <link href="./fonts/fonts.css" rel="stylesheet" />
+    <script>
+      // restore saved preferences before first paint so nothing flashes
+      try {
+        var d = document.documentElement;
+        d.dataset.accent = localStorage.getItem("d63-accent") || "burgundy";
+        d.dataset.motion = localStorage.getItem("d63-motion") || "full";
+      } catch (e) {}
+    </script>
+    <script defer src="./assets/index-Bn2C8oB2.js"></script>
+    <link rel="stylesheet" href="./assets/index-CIe0Z4hN.css" />
+  </head>
+  <body>
+    <div id="root"></div>
+  </body>
+</html>

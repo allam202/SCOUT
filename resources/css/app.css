@@ -1,0 +1,14 @@
+@import 'tailwindcss';
+@import './ummah-glass.css';
+@import './lamp-login-v5.css';
+
+@source '../../vendor/laravel/framework/src/Illuminate/Pagination/resources/views/*.blade.php';
+@source '../../storage/framework/views/*.php';
+@source '../views/**/*.blade.php';
+@source '../js/**/*.js';
+
+@theme {
+    --font-sans: 'Cairo', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    --font-serif: 'Instrument Serif', 'Amiri', Georgia, serif;
+    --font-mono: 'Space Mono', ui-monospace, SFMono-Regular, monospace;
+}
