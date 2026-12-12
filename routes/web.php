@@ -81,6 +81,7 @@ Route::prefix('super-admin')
         Route::get('/', [SuperAdminController::class, 'index'])->name('index');
         Route::get('/features', [SuperAdminController::class, 'features'])->name('features');
         Route::post('/features/profile', [SuperAdminController::class, 'applyProfile'])->name('features.profile');
+        Route::post('/features/bulk', [SuperAdminController::class, 'bulkFeatures'])->name('features.bulk');
         Route::post('/features/drafts', [SuperAdminController::class, 'storeFeatureDraft'])->name('features.drafts.store');
         Route::post('/features/drafts/{draft}/approve', [SuperAdminController::class, 'approveFeatureDraft'])->name('features.drafts.approve');
         Route::post('/features/{code}/enable', [SuperAdminController::class, 'enableFeature'])->name('features.enable');

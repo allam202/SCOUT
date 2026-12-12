@@ -16,6 +16,51 @@
     </div>
 
     <div class="bento">
+        <section class="s12 card space-y-3" data-feature-bulk-root>
+            @php
+                $totalCount = $featuresList->count();
+                $enabledCount = $featuresList->filter(fn ($f) => $f->status === \App\Enums\FeatureStatus::Enabled)->count();
+                $coreCount = $featuresList->where('is_core', true)->count();
+            @endphp
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                    <h2 class="text-base font-bold">التحكم الجماعي السريع في الميزات</h2>
+                    <p class="text-xs text-[var(--muted)]">فعّل جميع الميزات، أو فعّل الميزات المختارة من الجدول فقط، أو عطّل جميع الميزات الاختيارية — مع بقاء الميزات الأساسية ({{ $coreCount }} ميزات: CORE, ORG, OPS) مفعّلة دائماً.</p>
+                </div>
+                <div class="flex flex-wrap gap-1.5 text-xs">
+                    <span class="badge accent tabular">المفعّلة الآن: {{ $enabledCount }} / {{ $totalCount }}</span>
+                    <span class="badge tabular">المختارة: <strong data-selected-count>0</strong></span>
+                </div>
+            </div>
+
+            <form id="bulk-features-form" method="POST" action="{{ route('super-admin.features.bulk') }}" class="space-y-3 text-xs">
+                @csrf
+                <div class="flex flex-wrap items-center justify-between gap-2 pcard !p-2.5">
+                    <div class="flex flex-wrap items-center gap-1.5">
+                        <button type="button" data-feature-select="all" class="btn glass sm">تحديد الكل</button>
+                        <button type="button" data-feature-select="none" class="btn glass sm">إلغاء التحديد</button>
+                        <button type="button" data-feature-select="enabled" class="btn glass sm">تحديد المفعّلة حالياً</button>
+                    </div>
+                    <input type="search" data-feature-filter placeholder="بحث سريع بالرمز أو اسم الميزة..." class="glass-input !py-1.5 w-full sm:w-64">
+                </div>
+
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div class="flex flex-wrap items-center gap-3">
+                        <input type="text" name="reason" placeholder="سبب التعديل الجماعي (اختياري)..." class="glass-input !py-1.5 w-60">
+                        <label class="flex items-center gap-1.5 cursor-pointer">
+                            <input type="checkbox" name="respect_phasing_out" value="1">
+                            <span>استخدام الإيقاف التدريجي للالتزامات المفتوحة</span>
+                        </label>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-1.5">
+                        <button type="submit" name="mode" value="enable_all" class="btn accent sm">✓ تفعيل الكل (مع الأساسي)</button>
+                        <button type="submit" name="mode" value="enable_selected_only" class="btn dark sm">☑ تفعيل المختار فقط (مع الأساسي)</button>
+                        <button type="submit" name="mode" value="disable_all" class="btn danger sm" onclick="return confirm('سيتم تعطيل جميع الميزات الاختيارية والإبقاء على الميزات الأساسية (CORE, ORG, OPS) مفعّلة فقط. هل أنت متأكد؟');">✕ تعطيل الكل (وإبقاء الأساسي)</button>
+                    </div>
+                </div>
+            </form>
+        </section>
+
         <section class="s12 card space-y-3">
             <h2 class="text-base font-bold">الباقات الجاهزة (7 باقات تشغيلية)</h2>
             <div class="flex flex-wrap gap-2">
@@ -87,6 +132,7 @@
                 <table class="glass-table text-xs">
                     <thead>
                         <tr>
+                            <th class="w-12 text-center">تحديد</th>
                             <th>الرمز</th>
                             <th>الميزة والتصنيف</th>
                             <th>الاعتماديات</th>
@@ -110,7 +156,24 @@
                                     default => 'متوقفة',
                                 };
                             @endphp
-                            <tr>
+                            <tr data-feature-row data-search="{{ mb_strtolower($feat->code.' '.$feat->name_ar.' '.$feat->category.' '.$feat->description_ar) }}">
+                                <td class="text-center">
+                                    @if($feat->is_core)
+                                        <input type="checkbox" checked disabled title="ميزة أساسية محمية تبقى مفعّلة دائماً" class="w-4 h-4 accent-[var(--accent)] opacity-60 cursor-not-allowed">
+                                    @else
+                                        <input
+                                            type="checkbox"
+                                            name="selected_codes[]"
+                                            value="{{ $feat->code }}"
+                                            form="bulk-features-form"
+                                            data-feature-checkbox
+                                            data-is-enabled="{{ $statusVal === 'enabled' ? '1' : '0' }}"
+                                            {{ $statusVal === 'enabled' ? 'checked' : '' }}
+                                            aria-label="تحديد الميزة {{ $feat->code }}"
+                                            class="w-4 h-4 accent-[var(--accent)] cursor-pointer"
+                                        >
+                                    @endif
+                                </td>
                                 <td class="mono-id font-bold">{{ $feat->code }}</td>
                                 <td>
                                     <strong class="block text-sm">{{ $feat->name_ar }}</strong>

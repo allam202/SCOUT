@@ -12,6 +12,7 @@ use App\Models\SystemFeature;
 use App\Models\UnitFeatureOverride;
 use App\Models\User;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 class FeatureRegistryService
@@ -287,6 +288,132 @@ class FeatureRegistryService
             'profile' => $profileKey,
             'features' => $enabledSet,
         ]);
+    }
+
+    /**
+     * Bulk activate all features, only selected features (+ prerequisite dependencies),
+     * or deactivate all optional features while keeping core features always enabled.
+     *
+     * @param  list<string>  $selectedCodes
+     * @return array{mode: string, enabled_count: int, phasing_out_count: int, disabled_count: int, auto_resolved_dependencies: list<string>}
+     */
+    public function applyBulkSelection(
+        string $mode,
+        User $actor,
+        array $selectedCodes = [],
+        bool $respectPhasingOut = false,
+        ?string $reason = null,
+    ): array {
+        if (! in_array($mode, ['enable_all', 'enable_selected_only', 'disable_all'], true)) {
+            throw ValidationException::withMessages(['mode' => 'وضع التحكم الجماعي غير صالح.']);
+        }
+
+        $this->syncCatalog(true);
+
+        $allOptionalFeatures = SystemFeature::where('is_core', false)->get()->keyBy('code');
+        $selectedNormalized = collect($selectedCodes)
+            ->map(static fn (mixed $c): string => strtoupper(trim((string) $c)))
+            ->filter(fn (string $c): bool => $allOptionalFeatures->has($c))
+            ->unique()
+            ->values();
+
+        if ($mode === 'enable_selected_only' && $selectedNormalized->isEmpty()) {
+            throw ValidationException::withMessages([
+                'selected_codes' => 'يرجى تحديد ميزة واحدة على الأقل عند اختيار «تفعيل المختار فقط».',
+            ]);
+        }
+
+        $autoResolvedDependencies = [];
+
+        if ($mode === 'enable_all') {
+            $targetEnabled = $allOptionalFeatures->keys()->all();
+        } elseif ($mode === 'disable_all') {
+            $targetEnabled = [];
+        } else {
+            $resolvedSet = $selectedNormalized->all();
+            foreach ($selectedNormalized as $code) {
+                $this->collectOptionalDependencies($code, $allOptionalFeatures, $resolvedSet);
+            }
+
+            $targetEnabled = array_values(array_unique($resolvedSet));
+            $autoResolvedDependencies = array_values(array_diff($targetEnabled, $selectedNormalized->all()));
+        }
+
+        $stats = [
+            'mode' => $mode,
+            'enabled_count' => 0,
+            'phasing_out_count' => 0,
+            'disabled_count' => 0,
+            'auto_resolved_dependencies' => $autoResolvedDependencies,
+        ];
+
+        DB::transaction(function () use ($allOptionalFeatures, $targetEnabled, $respectPhasingOut, $actor, &$stats): void {
+            // Core features stay unconditionally enabled regardless of bulk action
+            SystemFeature::where('is_core', true)->update([
+                'status' => FeatureStatus::Enabled->value,
+                'last_changed_by' => $actor->id,
+                'last_changed_at' => now(),
+            ]);
+
+            foreach ($allOptionalFeatures as $feature) {
+                if (in_array($feature->code, $targetEnabled, true)) {
+                    $feature->update([
+                        'status' => FeatureStatus::Enabled,
+                        'last_changed_by' => $actor->id,
+                        'last_changed_at' => now(),
+                        'effective_at' => now(),
+                    ]);
+                    $stats['enabled_count']++;
+
+                    continue;
+                }
+
+                $hasOpenWork = $respectPhasingOut && array_sum($this->inspectOpenObligations($feature->code)) > 0;
+                $targetStatus = $hasOpenWork ? FeatureStatus::PhasingOut : FeatureStatus::Disabled;
+
+                $feature->update([
+                    'status' => $targetStatus,
+                    'last_changed_by' => $actor->id,
+                    'last_changed_at' => now(),
+                ]);
+
+                if ($targetStatus === FeatureStatus::PhasingOut) {
+                    $stats['phasing_out_count']++;
+                } else {
+                    $stats['disabled_count']++;
+                }
+            }
+        });
+
+        $this->audit->log('feature.bulk_updated', $actor, null, $reason, [], [
+            'mode' => $mode,
+            'selected_codes' => $selectedNormalized->all(),
+            'auto_resolved_dependencies' => $autoResolvedDependencies,
+            'enabled_count' => $stats['enabled_count'],
+            'phasing_out_count' => $stats['phasing_out_count'],
+            'disabled_count' => $stats['disabled_count'],
+        ]);
+
+        return $stats;
+    }
+
+    /**
+     * @param  Collection<string, SystemFeature>  $optionalFeatures
+     * @param  list<string>  $resolvedSet
+     */
+    private function collectOptionalDependencies(string $code, Collection $optionalFeatures, array &$resolvedSet): void
+    {
+        $feature = $optionalFeatures->get($code);
+        if (! $feature) {
+            return;
+        }
+
+        foreach ($feature->dependencies ?? [] as $depCode) {
+            if ($optionalFeatures->has($depCode) && ! in_array($depCode, $resolvedSet, true)) {
+                $resolvedSet[] = $depCode;
+                $this->collectOptionalDependencies($depCode, $optionalFeatures, $resolvedSet);
+            }
+        }
     }
 
     public function missingDependencies(SystemFeature $feature): Collection

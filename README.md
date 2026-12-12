@@ -275,10 +275,10 @@ npm run build
 │   │   ├── ummah-glass.css          # متغيرات وأنماط الـ 7 حزم مع دعم RTL والسمات الـ 6
 │   │   └── lamp-login-v5.css        # أنماط مسرح المصباح والزجاج الكاوستيك لصفحة الدخول
 │   ├── js/
-│   │   ├── ummah-glass.js           # تفاعلات القوائم و⌘K والماسح الحي للكاميرا QR وWeb NFC وقارئ USB
+│   │   ├── ummah-glass.js           # تفاعلات القوائم و⌘K والماسح الحي والاختيار الجماعي للميزات
 │   │   └── lamp-login-v5.js         # فيزياء سلسلة السحب (Verlet) وطيات المصباح والصوت والغبار
 │   └── views/                       # قوالب Blade ومكونات Glass لجميع البوابات وصفحات الطباعة والمعسكرات
-├── routes/web.php                   # مسارات المنظومة (إجمالي 243 مساراً مسجلاً في التطبيق)
+├── routes/web.php                   # مسارات المنظومة (إجمالي 244 مساراً مسجلاً في التطبيق)
 └── tests/Feature/                   # حزم اختبارات القبول والأمان الشاملة (Pest)
 ```
 
@@ -294,6 +294,18 @@ npm run build
 ---
 
 ## سجل الإصدارات والتحديثات (Changelog / Release History)
+
+### `v1.6.0` — التحكم الجماعي والانتقائي في الميزات مع حماية الأساسيات (`/super-admin/features`) (2026-12-13)
+- **التحكم الجماعي في سجل الميزات ([FeatureRegistryService.php](app/Services/FeatureRegistryService.php) و[SuperAdminController.php](app/Http/Controllers/SuperAdminController.php))**:
+  - إضافة مسار `POST /super-admin/features/bulk` (`super-admin.features.bulk`) ومنهجية `applyBulkSelection()` داخل معاملة قاعدة بيانات (`DB::transaction`) مع توثيق كامل في `AuditLog` (`feature.bulk_updated`).
+  - دعم أوضاع التشغيل الثلاثة مع **حماية صارمة وإلزامية للميزات الأساسية (`CORE`, `ORG`, `OPS`)** التي تبقى مفعّلة دائماً في كل الأوضاع:
+    1. **تفعيل الكل (`enable_all`)**: تفعيل كافة الميزات الـ `43` دفعة واحدة.
+    2. **تفعيل المختار فقط (`enable_selected_only`)**: تفعيل الميزات المحددة بالجدول مع حل وتفعيل متطلباتها التبعية تلقائياً (`auto_resolved_dependencies`) وإيقاف الميزات الاختيارية غير المختارة.
+    3. **تعطيل الكل (`disable_all`)**: إيقاف جميع الميزات الاختيارية (`M01`–`M41`) مع بقاء الميزات الأساسية مفعّلة دون مساس.
+  - إضافة خيار احترام **الإيقاف التدريجي (`respect_phasing_out`)** للميزات ذات الالتزامات المفتوحة بدلاً من التعطيل الفوري عند الحاجة.
+- **الواجهة التفاعلية في بوابة المدير الفائق ([features.blade.php](resources/views/super-admin/features.blade.php) و[ummah-glass.js](resources/js/ummah-glass.js))**:
+  - إضافة عمود تحديد الميزات بالجدول مع قفل الميزات الأساسية (`is_core`) كإلزامية، وأزرار تحديد سريعة (تحديد الكل / إلغاء التحديد / تحديد المفعّلة حالياً)، وبحث لحظي بالرمز والاسم، وعدّاد حي للميزات المختارة والمفعّلة.
+- **التحقق والاختبارات**: توسيع [SetupAndFeatureGovernanceTest.php](tests/Feature/SetupAndFeatureGovernanceTest.php) (`6` اختبارات / `55` تحققاً)، واجتياز كامل اختبارات المنصة (`28` اختباراً / `325` تحققاً) عبر Pest 4.
 
 ### `v1.5.0` — منظومة البطاقات الكشفية الكاملة (QR / NFC) والماسح الحي والتحديد الجماعي للحضور (2026-12-13)
 - **محرك QR القياسي ومسح البطاقات من الحساب والملف الشخصي ([QrCodeService.php](app/Services/QrCodeService.php) و[ScoutCardController.php](app/Http/Controllers/ScoutCardController.php))**:

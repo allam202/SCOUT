@@ -133,6 +133,40 @@ class SuperAdminController extends Controller
         return back()->with('status', 'تم تطبيق الباقة التشغيلية بنجاح.');
     }
 
+    public function bulkFeatures(Request $request): RedirectResponse
+    {
+        $validated = $request->validate([
+            'mode' => ['required', Rule::in(['enable_all', 'enable_selected_only', 'disable_all'])],
+            'selected_codes' => ['nullable', 'array'],
+            'selected_codes.*' => ['string', 'max:20'],
+            'respect_phasing_out' => ['nullable', 'boolean'],
+            'reason' => ['nullable', 'string', 'max:400'],
+        ]);
+
+        try {
+            $result = $this->features->applyBulkSelection(
+                $validated['mode'],
+                $request->user(),
+                $validated['selected_codes'] ?? [],
+                $request->boolean('respect_phasing_out', false),
+                $validated['reason'] ?? null
+            );
+        } catch (ValidationException $e) {
+            return back()->withErrors($e->errors());
+        }
+
+        $msg = match ($result['mode']) {
+            'enable_all' => "تم تفعيل جميع الميزات بنجاح ({$result['enabled_count']} ميزة اختيارية + الميزات الأساسية).",
+            'disable_all' => "تم تعطيل جميع الميزات الاختيارية ({$result['disabled_count']} متوقفة، {$result['phasing_out_count']} إيقاف تدريجي) مع إبقاء الميزات الأساسية مفعّلة.",
+            default => "تم تفعيل الميزات المختارة فقط ({$result['enabled_count']} مفعّلة + الأساسي، و{$result['disabled_count']} متوقفة"
+                .($result['phasing_out_count'] > 0 ? "، و{$result['phasing_out_count']} إيقاف تدريجي" : '')
+                .(! empty($result['auto_resolved_dependencies']) ? ' — شمل تلقائياً اعتماديات: '.implode('، ', $result['auto_resolved_dependencies']) : '')
+                .').',
+        };
+
+        return back()->with('status', $msg);
+    }
+
     public function setUnitOverride(Request $request, string $code): RedirectResponse
     {
         $validated = $request->validate([

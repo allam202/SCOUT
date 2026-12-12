@@ -291,6 +291,7 @@ export function initUmmahGlass() {
     initGlassyCheckout();
     initHoopUploader();
     initCardScanners();
+    initFeatureBulkControls();
 }
 
 function playScanTone(type = 'ok') {
@@ -559,6 +560,54 @@ function initCardScanners() {
             hidInput.value = '';
             handleCode(hidMethodSel?.value || 'qr', val);
         });
+    });
+}
+
+function initFeatureBulkControls() {
+    document.querySelectorAll('[data-feature-bulk-root]').forEach((root) => {
+        const tableSection = root.closest('.bento') || document;
+        const checkboxes = Array.from(tableSection.querySelectorAll('[data-feature-checkbox]'));
+        const countEl = root.querySelector('[data-selected-count]');
+        const filterInput = root.querySelector('[data-feature-filter]');
+        const rows = Array.from(tableSection.querySelectorAll('[data-feature-row]'));
+
+        const refreshCount = () => {
+            const count = checkboxes.filter((cb) => cb.checked).length;
+            if (countEl) {
+                countEl.textContent = String(count);
+            }
+        };
+
+        checkboxes.forEach((cb) => cb.addEventListener('change', refreshCount));
+
+        root.querySelectorAll('[data-feature-select]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                const mode = btn.dataset.featureSelect;
+                checkboxes.forEach((cb) => {
+                    const row = cb.closest('[data-feature-row]');
+                    if (mode === 'all') {
+                        if (!row || !row.hidden) {
+                            cb.checked = true;
+                        }
+                    } else if (mode === 'none') {
+                        cb.checked = false;
+                    } else if (mode === 'enabled') {
+                        cb.checked = cb.dataset.isEnabled === '1';
+                    }
+                });
+                refreshCount();
+            });
+        });
+
+        filterInput?.addEventListener('input', () => {
+            const query = filterInput.value.trim().toLowerCase();
+            rows.forEach((row) => {
+                const haystack = (row.dataset.search || '').toLowerCase();
+                row.hidden = query !== '' && !haystack.includes(query);
+            });
+        });
+
+        refreshCount();
     });
 }
 
