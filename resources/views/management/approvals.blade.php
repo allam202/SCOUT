@@ -15,12 +15,18 @@
             <h1>صندوق الاعتمادات (مع فصل الصلاحيات §17)</h1>
             <p class="page-sub">اعتماد طلبات الانضمام، ترشيحات النقل العمري، الخطط التربوية، الترقيات، ومطابقة مدفوعات أولياء الأمور.</p>
         </div>
-        @if($features->isEnabled('M21'))
-            <form method="POST" action="{{ route('management.transfers.scan') }}">
-                @csrf
-                <button type="submit" class="btn dark">تشغيل فحص النقل العمري الآن</button>
-            </form>
-        @endif
+        <div class="flex flex-wrap gap-2">
+            @if($features->isEnabled('M21'))
+                <form method="POST" action="{{ route('management.transfers.scan') }}">
+                    @csrf
+                    <button type="submit" class="btn dark">تشغيل فحص النقل العمري الآن</button>
+                </form>
+                <form method="POST" action="{{ route('management.transfers.execute-due') }}">
+                    @csrf
+                    <button type="submit" class="btn glass">تنفيذ قرارات النقل التي حل موعدها</button>
+                </form>
+            @endif
+        </div>
     </div>
 
     <div class="bento">
@@ -35,7 +41,7 @@
                                 <span class="status {{ $req->status === 'approved' ? 'on' : 'warn' }}">{{ $req->status }}</span>
                             </div>
                             <div class="text-[var(--muted)]">هاتف: {{ $req->phone }} · ولي الأمر: {{ $req->guardian_name ?: '—' }}</div>
-                            @if($req->status !== 'approved' && $units->isNotEmpty())
+                            @if(! in_array($req->status, ['approved', 'rejected'], true) && $units->isNotEmpty())
                                 <form method="POST" action="{{ route('management.join-requests.approve', $req) }}" class="flex gap-2">
                                     @csrf
                                     <select name="unit_id" class="glass-input !py-1.5 flex-1">
@@ -44,6 +50,12 @@
                                         @endforeach
                                     </select>
                                     <button type="submit" class="btn accent sm">قبول وتنسيب</button>
+                                </form>
+                                <form method="POST" action="{{ route('management.join-requests.reject', $req) }}" class="flex gap-2">
+                                    @csrf
+                                    <input type="text" name="rejection_reason" placeholder="سبب الرفض أو الاستكمال..." class="glass-input !py-1 flex-1" required>
+                                    <button type="submit" name="needs_info" value="1" class="btn glass sm">استكمال</button>
+                                    <button type="submit" class="btn danger sm">رفض</button>
                                 </form>
                             @endif
                         </div>
@@ -76,6 +88,12 @@
                                     <input type="date" name="effective_at" value="{{ now()->toDateString() }}" class="glass-input !py-1.5 w-36">
                                     <button type="submit" class="btn accent sm">اعتماد النقل</button>
                                 </form>
+                                <form method="POST" action="{{ route('management.transfers.defer', $tr) }}" class="flex flex-wrap gap-2">
+                                    @csrf
+                                    <input type="date" name="deferred_until" value="{{ now()->addMonths(2)->toDateString() }}" class="glass-input !py-1 w-32" required>
+                                    <input type="text" name="reason" placeholder="مبرر التأجيل للمراجعة" class="glass-input !py-1 flex-1" required>
+                                    <button type="submit" class="btn glass sm">تأجيل بمراجعة</button>
+                                </form>
                             @endif
                         </div>
                     @empty
@@ -95,11 +113,19 @@
                                 <strong class="block text-sm">{{ $nom->person?->full_name_ar }}</strong>
                                 <span class="text-[var(--muted)]">{{ $nom->nomination_type }} · الحالة: {{ $nom->status->value }}</span>
                             </div>
-                            @if($nom->status->value !== 'approved')
-                                <form method="POST" action="{{ route('management.nominations.approve', $nom) }}">
-                                    @csrf
-                                    <button type="submit" class="btn accent sm">اعتماد بشري</button>
-                                </form>
+                            @if(! in_array($nom->status->value, ['approved', 'rejected'], true))
+                                <div class="flex flex-wrap gap-1">
+                                    <form method="POST" action="{{ route('management.nominations.approve', $nom) }}">
+                                        @csrf
+                                        <button type="submit" class="btn accent sm">اعتماد بشري</button>
+                                    </form>
+                                    <form method="POST" action="{{ route('management.nominations.reject', $nom) }}" class="flex gap-1">
+                                        @csrf
+                                        <input type="text" name="reason" placeholder="السبب..." class="glass-input !py-1 w-24" required>
+                                        <button type="submit" name="decision" value="defer" class="btn glass sm">تأجيل</button>
+                                        <button type="submit" name="decision" value="reject" class="btn danger sm">رفض</button>
+                                    </form>
+                                </div>
                             @endif
                         </div>
                     @empty

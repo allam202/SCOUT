@@ -86,6 +86,58 @@
         @endif
 
         <section class="s6 card space-y-3">
+            <h2 class="text-lg font-bold">سجل حضوري وطلبات البطاقة والبيانات (§15.1)</h2>
+            @if($card && $features->isEnabled('M04', $unitId))
+                <div class="flex flex-wrap gap-2">
+                    <a href="{{ route('cards.print', $card) }}" target="_blank" class="btn glass sm">نسخة البطاقة للطباعة</a>
+                    @if(($card->status->value ?? $card->status) === 'active')
+                        <form method="POST" action="{{ route('member.cards.report-lost', $card) }}" onsubmit="return confirm('هل أنت متأكد من الإبلاغ عن فقدان بطاقتك وإيقافها فوراً؟');">
+                            @csrf
+                            <button type="submit" class="btn danger sm">الإبلاغ عن بطاقة مفقودة</button>
+                        </form>
+                    @endif
+                </div>
+            @endif
+
+            <form method="POST" action="{{ route('member.requests.correction') }}" class="flex gap-2 text-xs">
+                @csrf
+                <input type="text" name="details" placeholder="طلب تصحيح بيانات شخصية (يرسل لقائد الوحدة)..." class="glass-input flex-1" required>
+                <button type="submit" class="btn dark sm">إرسال</button>
+            </form>
+
+            <div class="space-y-1 text-xs max-h-40 overflow-y-auto">
+                @forelse($attendanceHistory as $ah)
+                    <div class="pcard flex justify-between">
+                        <span>{{ $ah->session?->meeting?->title_ar ?? 'لقاء' }}</span>
+                        <span class="status {{ $ah->status->value === 'present_on_time' ? 'on' : 'warn' }}">{{ $ah->status->label() }}</span>
+                    </div>
+                @empty
+                    <span class="text-[var(--muted)]">لا يوجد سجل حضور بعد.</span>
+                @endforelse
+            </div>
+        </section>
+
+        @if($membership?->smallTeam)
+            <section class="s6 card space-y-3 text-xs">
+                <h2 class="text-lg font-bold">مساحة الفريق الصغير: {{ $membership->smallTeam->name_ar }} (§15.4)</h2>
+                <p class="text-[var(--muted)]">الشعار: {{ $membership->smallTeam->slogan ?: '—' }} · الصيحة: {{ $membership->smallTeam->chant ?: '—' }}</p>
+                <div class="flex flex-wrap gap-1">
+                    @foreach($membership->smallTeam->currentMemberships as $tm)
+                        <span class="badge">{{ $tm->person?->first_name_ar }}</span>
+                    @endforeach
+                </div>
+                @if($user->hasAnyRole(['patrol_leader', 'patrol_deputy']))
+                    <form method="POST" action="{{ route('member.patrol.tasks.store') }}" class="space-y-2 pt-2 border-t border-black/10">
+                        @csrf
+                        <strong>مقترح عريف الطليعة / رئيس السداسية (تحت إشراف القائد)</strong>
+                        <input type="text" name="title_ar" placeholder="مقترح اجتماع طليعة أو توزيع مهمة بسيطة" class="glass-input" required>
+                        <button type="submit" class="btn glass sm w-full">إرسال المقترح للمشرف البالغ</button>
+                    </form>
+                @endif
+            </section>
+        @endif
+
+        <section class="s6 card space-y-3">
             <h2 class="text-lg font-bold">بلاغ سري للحماية والأمان (Safeguarding)</h2>
             <p class="text-xs text-[var(--muted)]">يصل هذا البلاغ بسرية تامة إلى مسؤول الحماية المعتمد فقط.</p>
             <form method="POST" action="{{ route('safeguarding.store') }}" class="space-y-2 text-xs">

@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Enums\PortalType;
 use App\Enums\RoleKey;
 use App\Models\Person;
+use App\Models\RolePreviewSession;
 use App\Models\SafeguardingReport;
 use App\Models\Unit;
 use App\Models\User;
@@ -123,7 +124,7 @@ class AuthorizationScopeService
 
     public function canViewSafeguardingReport(User $user, SafeguardingReport $report): bool
     {
-        if (! $user->isAccountActive()) {
+        if (! $user->isAccountActive() || session()->has('ummah_role_preview_id')) {
             return false;
         }
 
@@ -169,6 +170,16 @@ class AuthorizationScopeService
 
         if ($portal === PortalType::Member && ! $this->features->isEnabled('M03')) {
             return false;
+        }
+
+        if ($user->is_super_admin && session()->has('ummah_role_preview_id')) {
+            $preview = RolePreviewSession::find(session('ummah_role_preview_id'));
+            if ($preview && (int) $preview->admin_user_id === (int) $user->id && $preview->ended_at === null) {
+                $previewRole = RoleKey::tryFrom($preview->preview_role_key);
+                if ($previewRole && $previewRole->portal() === $portal) {
+                    return true;
+                }
+            }
         }
 
         if ($user->is_super_admin && $portal === PortalType::SuperAdmin) {

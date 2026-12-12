@@ -89,18 +89,43 @@
         </section>
 
         <section class="s12 card space-y-3">
-            <h2 class="text-lg font-bold">قائمة الحسابات</h2>
+            <h2 class="text-lg font-bold">معاينة دور معلنة للقراءة فقط (§11.6)</h2>
+            <form method="POST" action="{{ route('super-admin.role-preview.start') }}" class="grid grid-cols-1 md:grid-cols-12 gap-3 text-xs items-end">
+                @csrf
+                <div class="md:col-span-4 field">
+                    <label class="block font-bold mb-1">الدور المراد معاينته</label>
+                    <select name="preview_role_key" class="glass-input">
+                        @foreach($roles as $role)
+                            @if($role->value !== 'safeguarding_officer')
+                                <option value="{{ $role->value }}">{{ $role->label() }} ({{ $role->portal()->label() }})</option>
+                            @endif
+                        @endforeach
+                    </select>
+                </div>
+                <div class="md:col-span-6 field">
+                    <label class="block font-bold mb-1">مبرر المعاينة المسجّل في سجل الرقابة</label>
+                    <input type="text" name="reason" placeholder="مثلاً: مراجعة ظهور الواجهة لولي الأمر بعد التحديث..." class="glass-input" required>
+                </div>
+                <div class="md:col-span-2">
+                    <button type="submit" class="btn glass w-full">بدء المعاينة</button>
+                </div>
+            </form>
+        </section>
+
+        <section class="s12 card space-y-3">
+            <h2 class="text-lg font-bold">قائمة الحسابات والجلسات</h2>
             <div class="glass-table-wrap">
                 <table class="glass-table text-xs">
-                    <thead><tr><th>الاسم</th><th>البريد</th><th>الحالة</th><th>الأدوار النشطة</th><th>التحكم بالحالة</th></tr></thead>
+                    <thead><tr><th>الاسم</th><th>البريد</th><th>آخر دخول</th><th>الحالة</th><th>الأدوار النشطة</th><th>التحكم بالحالة والجلسات</th></tr></thead>
                     <tbody>
                         @foreach($users as $u)
                             <tr>
                                 <td><strong>{{ $u->name }}</strong></td>
                                 <td>{{ $u->email }}</td>
+                                <td class="tabular text-[var(--muted)]">{{ $u->last_login_at?->format('Y-m-d H:i') ?? 'لم يدخل' }}</td>
                                 <td><span class="status {{ $u->isAccountActive() ? 'on' : 'late' }}">{{ $u->status?->value }}</span></td>
                                 <td>{{ $u->roles->where('is_active', true)->pluck('role_key')->join(', ') ?: '—' }}</td>
-                                <td>
+                                <td class="space-y-1.5">
                                     <form method="POST" action="{{ route('super-admin.accounts.status', $u) }}" class="flex items-center gap-1">
                                         @csrf
                                         <select name="status" class="glass-input !py-1 !px-2 text-xs w-28">
@@ -110,6 +135,12 @@
                                         </select>
                                         <button type="submit" class="btn glass sm">تحديث</button>
                                     </form>
+                                    @if((int) $u->id !== (int) auth()->id())
+                                        <form method="POST" action="{{ route('super-admin.accounts.revoke-sessions', $u) }}">
+                                            @csrf
+                                            <button type="submit" class="btn danger sm">إلغاء جميع الجلسات</button>
+                                        </form>
+                                    @endif
                                 </td>
                             </tr>
                         @endforeach
@@ -117,5 +148,35 @@
                 </table>
             </div>
         </section>
+
+        @if($invitations->isNotEmpty())
+            <section class="s12 card space-y-3">
+                <h2 class="text-lg font-bold">سجل الدعوات الصادرة</h2>
+                <div class="glass-table-wrap">
+                    <table class="glass-table text-xs">
+                        <thead><tr><th>البريد</th><th>الدور</th><th>الحالة / الصلاحية</th><th>الإجراء</th></tr></thead>
+                        <tbody>
+                            @foreach($invitations as $inv)
+                                <tr>
+                                    <td>{{ $inv->email }}</td>
+                                    <td class="mono-id">{{ $inv->portal_scope }}</td>
+                                    <td class="tabular">{{ $inv->accepted_at ? 'مفعّل '.$inv->accepted_at->format('Y-m-d') : 'ينتهي '.$inv->expires_at?->format('Y-m-d H:i') }}</td>
+                                    <td>
+                                        @if(! $inv->accepted_at)
+                                            <form method="POST" action="{{ route('super-admin.invitations.resend', $inv) }}">
+                                                @csrf
+                                                <button type="submit" class="btn glass sm">تجديد وإعادة توليد رابط</button>
+                                            </form>
+                                        @else
+                                            <span class="status on">مستخدمة</span>
+                                        @endif
+                                    </td>
+                                </tr>
+                            @endforeach
+                        </tbody>
+                    </table>
+                </div>
+            </section>
+        @endif
     </div>
 </x-layouts.glass>

@@ -1,34 +1,3 @@
----
-
-## سجل الإصدارات والتحديثات (Changelog / Release History)
-
-### `v1.2.0` — إعادة بناء شاشة تسجيل الدخول `Lamp Login V5` (2026-12-13)
-- **مطابقة بصرية وتفاعلية 100% لحزمة `ui/lamp-login-v5`** مع دعم العربية `RTL` في [lamp-login-v5.css](resources/css/lamp-login-v5.css)، [lamp-login-v5.js](resources/js/lamp-login-v5.js)، و[lamp-login.blade.php](resources/views/components/glass/lamp-login.blade.php):
-  - بناء المصباح ثلاثي القوائم الكامل (خشب الجوز + الأكمام النحاسية + القوس العلوي والفتيل + سلك الكهرباء + طيات المظلة المحسوبة هندسياً).
-  - محرك فيزياء **Verlet (`14` خرزة)** لسلسلة السحب ومقبض الخشب مع التفاعل بالسحب أو النقر أو لوحة المفاتيح وارتداد المصباح عند التبديل.
-  - محرك جزيئات الغبار العائمة في مخروط الضوء (`<canvas class="dust">`)، اليراعات الليلية (`<canvas class="fireflies">`)، ومضات البوكيه (`bokeh`)، وتوليف صوت المفتاح الميكانيكي عبر Web Audio API.
-  - بطاقة الدخول الزجاجية بتأثير الكاوستيك المائل الثلاثي الأبعاد وميول تتبع المؤشر (`--rx`, `--ry`, `--mx`, `--my`) مع منتقي ألوان الإضاءة الثلاثة (`Tungsten / Ember / Frost`) وزر إظهار كلمة المرور ومؤشر `Caps Lock`.
-
-### `v1.1.0` — مراجعة الاستعلامات، التحسينات الأمنية، والتوثيق المؤسسي (2026-12-13)
-- **إصلاحات قاعدة البيانات والعلاقات (MySQL & SQLite Parity)**:
-  - تصحيح استعلام المراحل والوحدات النشطة في [PublicController.php](app/Http/Controllers/PublicController.php) لاستخدام `status = 'active'` وعرض جميع المراحل النشطة في الصفحة التعريفية.
-  - تصحيح مرجع `scout_meeting_id` في شريط الجلسة النشطة بالقالب الرئيسي [glass.blade.php](resources/views/components/layouts/glass.blade.php)، وعلاقة `segments.aspect` في [LeaderController.php](app/Http/Controllers/LeaderController.php).
-  - إضافة علاقات `AuditLog::actor()`، `AutomationRule::executions()`، `SystemBackup::creator()`، وتوافق `whereDate()` في `Person::verifiedGuardianLinks()`.
-  - التحرير التلقائي لحجوزات المقرات (`VenueBooking`) عند إلغاء أي اجتماع كشفي في [AttendanceAndSafetyService.php](app/Services/AttendanceAndSafetyService.php).
-  - توحيد مفاتيح التصدير وحساب المتبقي في [ReportEngineService.php](app/Services/ReportEngineService.php) و[ManagementController.php](app/Http/Controllers/ManagementController.php).
-- **توسيع حزمة اختبارات Pest 4 (`15` اختباراً / `140` تحققاً)**:
-  - تغطية عملية عبر HTTP لجميع البوابات الخمس، مساحات العمل العشر (`/workspace/{role}`)، شاشة التنفيذ الحي، السداد الموزّع لولي الأمر، والصفحات العامة.
-
-### `v1.0.0` — الإطلاق التأسيسي لمنظومة أُمّة الكشفية (2026-12-12)
-- **طبقة البيانات والنماذج والخدمات**:
-  - تصميم `6` ملفات ترحيل متوافقة مع MySQL وSQLite لأكثر من `60` جدولاً، مع `16` تعداداً (`Backed Enums`) و`68+` نموذج `Eloquent`.
-  - بناء جميع الخدمات المجالية الـ `10`: الحوكمة والميزات (`FeatureRegistryService`)، الصلاحيات ونطاقها (`AuthorizationScopeService`)، التأسيس النظيف والقوالب (`SetupAndTemplatesService`)، العضويات والنقل والبطاقات (`MembershipAndTransferService`)، التربية والتخطيط والمهام (`EducationAndPlanningService`)، الحضور والسلامة (`AttendanceAndSafetyService`)، المعسكرات والمالية والمخازن والمجالس والمواسم (`OperationsFinanceInventoryService`)، محرك الـ `23` تقريراً (`ReportEngineService`)، الإشعارات (`NotificationService`)، وسجل الرقابة (`AuditService`).
-- **الحوكمة والبوابات والواجهات (`84` مساراً)**:
-  - تفعيل التحقق ثلاثي الشروط (الميزة عالمياً/وحدة + الدور + النطاق)، معالج التأسيس النظيف (`/setup`) دون بيانات مصطنعة، البوابات الـ `5`، ومساحات العمل التخصصية الـ `10`.
-  - إنشاء مهارة التصميم العربية القابلة لإعادة الاستخدام [ummah-glass-ui](.agents/skills/ummah-glass-ui/SKILL.md) ودمج حزم واجهات `dashboard-v63`، `liquid-glass-hero`، `glassy-footer`، `hanging-cards`، `glassy-checkout-v2`، و`basketball-upload`.
-
----
-
 <div align="center">
 
 # ⚜️ منظومة أُمّة لإدارة المجموعات الكشفية — UMMAH Scout Management System
@@ -73,8 +42,9 @@ flowchart TB
         Lamp["/login الدخول الآمن (Lamp Login)"]
     end
 
-    subgraph Gate["طبقة الحماية الثلاثية (Middleware + Scope)"]
+    subgraph Gate["طبقة الحماية والوصول (Middleware + Scope)"]
         InitMW["EnsureSystemInitialized"]
+        OpsMW["EnsureOperationalAccess (Maintenance & Read-Only Preview)"]
         ActiveMW["EnsureUserActive"]
         FeatMW["EnsureFeatureEnabled (Global + Unit)"]
         PortalMW["EnsurePortalAccess + AuthorizationScopeService"]
@@ -89,7 +59,7 @@ flowchart TB
         WS["10 مساحات عمل تخصصية (/workspace/{role})"]
     end
 
-    subgraph Services["طبقة الخدمات المجالية (10 Domain Services)"]
+    subgraph Services["طبقة الخدمات المجالية (11 Domain Services)"]
         S1["FeatureRegistryService"]
         S2["AuthorizationScopeService"]
         S3["SetupAndTemplatesService"]
@@ -97,12 +67,13 @@ flowchart TB
         S5["EducationAndPlanningService"]
         S6["AttendanceAndSafetyService"]
         S7["OperationsFinanceInventoryService"]
-        S8["ReportEngineService (23 Reports)"]
-        S9["NotificationService"]
-        S10["AuditService"]
+        S8["OpsBackupAndMigrationService"]
+        S9["ReportEngineService (23 Reports)"]
+        S10["NotificationService"]
+        S11["AuditService"]
     end
 
-    DB[("قاعدة البيانات العلائقية\nMySQL / SQLite (60+ جدول)")]
+    DB[("قاعدة البيانات العلائقية\nMySQL / SQLite (90+ جدول)")]
 
     Public --> Gate
     Gate --> Portals
@@ -293,8 +264,8 @@ npm run build
 ├── app/
 │   ├── Enums/                       # 16 تعداداً (PHP 8.3 Backed Enums)
 │   ├── Http/
-│   │   ├── Controllers/             # متحكمات التهيئة، البوابات الـ 5، والمساحات الـ 10
-│   │   └── Middleware/              # بوابة التهيئة، نشاط الحساب، الميزات، البوابات
+│   │   ├── Controllers/             # متحكمات التهيئة، البوابات الـ 5، والمساحات الـ 10 والتنظيم والتربية والميدان
+│   │   └── Middleware/              # بوابة التهيئة، الصيانة ومعاينة الدور، نشاط الحساب، الميزات، البوابات
 │   ├── Models/                      # نماذج Eloquent لجميع الجداول والعلاقات
 │   └── Services/                    # 11 خدمة مجالية متماسكة (Domain Services)
 ├── database/migrations/             # 7 ترحيلات شاملة متوافقة مع MySQL و SQLite
@@ -306,8 +277,8 @@ npm run build
 │   ├── js/
 │   │   ├── ummah-glass.js           # تفاعلات الشريط الجانبي والبطاقة 3D و⌘K والـ Checkout
 │   │   └── lamp-login-v5.js         # فيزياء سلسلة السحب (Verlet) وطيات المصباح والصوت والغبار
-│   └── views/                       # قوالب Blade ومكونات Glass لجميع البوابات
-├── routes/web.php                   # 84 مساراً محمياً ببوابة الشروط الثلاثة
+│   └── views/                       # قوالب Blade ومكونات Glass لجميع البوابات وصفحات الطباعة والمعسكرات
+├── routes/web.php                   # 215 مساراً محمياً ببوابة الشروط الثلاثة
 └── tests/Feature/                   # حزم اختبارات القبول والأمان الشاملة (Pest)
 ```
 
@@ -323,6 +294,21 @@ npm run build
 ---
 
 ## سجل الإصدارات والتحديثات (Changelog / Release History)
+
+### `v1.4.0` — استكمال التغطية الوظيفية الكاملة لوثيقة المتطلبات (`215` مساراً) (2026-12-13)
+- **طبقة الحوكمة والأمان السوبر أدمن ([EnsureOperationalAccess.php](app/Http/Middleware/EnsureOperationalAccess.php) و[SuperAdminController.php](app/Http/Controllers/SuperAdminController.php))**:
+  - تفعيل **وضع الصيانة العام (`503 Maintenance`)** برسالة قابلة للتخصيص مع استثناء السوبر أدمن، وتنظيف الذاكرة المؤقتة الآمنة، وإغلاق الحوادث التشغيلية الموثّق.
+  - تفعيل **معاينة الدور المعلنة للقراءة فقط (`RolePreviewSession`)** مع حظر التعديلات وعزل بلاغات الحماية السرية أثناء المعاينة، بالإضافة إلى إلغاء جلسات الحسابات النشطة، تجديد روابط الدعوات، مسودات تغيير الميزات ومعاينة أثرها (`FeatureDraft`)، حماية آخر حساب سوبر أدمن/قائد مجموعة من التعطيل، وإدارة أجهزة الحضور (`AttendanceDevice`)، وتشغيل قواعد الأتمتة الـ 28 فعلياً.
+- **التنظيم والأفراد والملفات والإعدادات ([GroupOrganizationController.php](app/Http/Controllers/GroupOrganizationController.php))**:
+  - الإدخال الإداري المباشر للأفراد مع كشف التكرار التلقائي، صفحة **الملف الكشفي الموحد (`management/people/{person}`)**، التحولات الكشفية (الإجازة المؤقتة، الانسحاب مع كشف العهد والمستحقات، العودة بنفس الرقم)، ربط الأسرة وأولياء الأمور وقيود الحماية، وخطط الرعاية التربوية (`M40`).
+  - تعريف وإعدادات المجموعة عبر مسودات وتقارير أثر (`SettingDraft`)، إدارة الإدارات واللجان والمقرات وحجز المساحات بدون تعارض زمني (`M39`)، دورة التكليفات التنظيمية (`OrganizationalAssignment`) وإيقاف الصلاحيات عند انتهائها، مسودات إعادة تشكيل الوحدات (`UnitReorgDraft`)، والرفض/الاستكمال/التأجيل لطلبات الانضمام والنقل العمري.
+- **التربية والمناهج والخطط والشارات والبطاقات ([EducationHubController.php](app/Http/Controllers/EducationHubController.php))**:
+  - بناء الجوانب والمناهج والمستويات والمهارات والشارات والمراسم (`Ceremony`) واستبدال الشهادات، وبنك الأنشطة والقوالب (`M13` — اقتراح/اعتماد/نسخ للاجتماع).
+  - منشئ الخطط التربوية (`M14`/`M15`) بالأهداف والبنود وفحص الأوزان، ومعاينة واعتماد **إسقاط الخطة على التقويم**، ونماذج التحضير (`M16`/`M17`)، واعتماد التقييم الذاتي ومصفوفة التقييم الجماعي وتصحيح التقييمات والفقرات العلاجية الفورية (`M18`–`M20`)، وإضافة **بطاقة الطباعة المادية بـ QR (`cards/{card}/print`)** وطلبات الفرد وعريف الطليعة.
+- **المعسكرات والمالية والمخازن والمجالس والمنافسات والإعلام ([FieldOpsController.php](app/Http/Controllers/FieldOpsController.php) و[workspaces/show.blade.php](resources/views/workspaces/show.blade.php))**:
+  - **الميدان والحضور**: سلاسل الاجتماعات الدورية، إغلاق الاجتماع الميداني المشروط بإغلاق جولات التمام، تصحيح الحضور المسبب، مزامنة الحضور دون اتصال، تحويل بنود التفتيش (`M38`) إلى مهام، ومتابعات الغياب، وملف القائد القيادي وتقديم المؤهلات (`M25`).
+  - **العمليات المتكاملة**: لوحة المعسكرات الكاملة (`/camps/{camp}` المبيت والمواصلات والإعاشة والبرنامج والإغلاق)، المنافسات ونقاط الطلائع والاعتراضات (`M23`)، خدمة المجتمع (`M24`)، المجالس والقرارات وتحويلها لمهام (`M26`)، الخزائن والقيود وعكسها والإيصالات القابلة للطباعة والميزانيات والتبرعات النقدية والعينية (`M27`)، الإعفاءات (`M28`)، المشتريات والسلف (`M31`)، العهد والصيانة والجرد والزي (`M29`–`M30`)، المكتبة والأرشيف المشروط بموافقات النشر للقُصّر (`M33`)، والإعلانات الموجهة وتأكيد القراءة والرد على الرسائل (`M35`) عبر البوابات ومساحات العمل الـ `10` التفاعلية.
+- **التحقق الشامل**: إضافة حزمة اختبارات القبول [FullSpecificationAcceptanceTest.php](tests/Feature/FullSpecificationAcceptanceTest.php) (`23` اختباراً / `243` تحققاً عبر Pest 4).
 
 ### `v1.3.0` — مركز النسخ الاحتياطي والاستعادة ومراقب الترحيلات ببصمة SHA-256 (2026-12-13)
 - **منظومة النسخ الاحتياطي الفعلية وإعدادات الجدولة والاحتفاظ ([OpsBackupAndMigrationService.php](app/Services/OpsBackupAndMigrationService.php))**:

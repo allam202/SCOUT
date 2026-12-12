@@ -3,15 +3,23 @@
 namespace App\Http\Controllers;
 
 use App\Enums\AttendanceMethod;
+use App\Enums\AttendanceStatus;
 use App\Enums\CardStatus;
 use App\Enums\SkillMasteryStatus;
 use App\Enums\TaskStatus;
+use App\Models\AbsenceFollowup;
 use App\Models\AttendanceExcuse;
+use App\Models\AttendanceRecord;
 use App\Models\AttendanceSession;
 use App\Models\EducationalAspect;
+use App\Models\Evaluation;
 use App\Models\FieldInspection;
+use App\Models\InspectionItem;
+use App\Models\LeaderQualification;
+use App\Models\MeetingExternalParticipant;
 use App\Models\MeetingSegment;
 use App\Models\OperationalTask;
+use App\Models\OrganizationalAssignment;
 use App\Models\Person;
 use App\Models\PersonHealthRecord;
 use App\Models\RollCallEntry;
@@ -19,6 +27,7 @@ use App\Models\ScoutCard;
 use App\Models\ScoutMeeting;
 use App\Models\ScoutMembership;
 use App\Models\Season;
+use App\Models\ServiceParticipation;
 use App\Models\Skill;
 use App\Models\Unit;
 use App\Models\Venue;
@@ -31,6 +40,7 @@ use App\Services\MembershipAndTransferService;
 use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Illuminate\View\View;
 
@@ -74,11 +84,17 @@ class LeaderController extends Controller
             ->whereHas('session.meeting', fn ($q) => $q->whereIn('unit_id', $unitIds))
             ->get();
 
+        $openFollowups = AbsenceFollowup::with(['person', 'unit'])
+            ->whereIn('unit_id', $unitIds)
+            ->whereIn('status', ['open', 'contacted'])
+            ->get();
+
         return view('leader.index', [
             'units' => $units,
             'meetings' => $meetings,
             'tasks' => $tasks,
             'pendingExcuses' => $pendingExcuses,
+            'openFollowups' => $openFollowups,
             'features' => $this->features,
             'seasons' => Season::where('status', 'active')->get(),
             'venues' => Venue::where('is_active', true)->get(),
@@ -97,40 +113,55 @@ class LeaderController extends Controller
             'venue_id' => ['nullable', 'exists:venues,id'],
             'segment_title_ar' => ['nullable', 'string', 'max:180'],
             'segment_minutes' => ['nullable', 'integer', 'min:5'],
+            'weeks_count' => ['nullable', 'integer', 'min:1', 'max:12'],
         ]);
 
         if (! $request->user()->is_super_admin && ! $unitIds->contains((int) $validated['unit_id'])) {
             abort(403, 'لا تقع هذه الوحدة ضمن نطاق قيادتك.');
         }
 
-        $meeting = ScoutMeeting::create([
-            'season_id' => $validated['season_id'],
-            'unit_id' => $validated['unit_id'],
-            'venue_id' => $validated['venue_id'] ?? null,
-            'title_ar' => $validated['title_ar'],
-            'starts_at' => Carbon::parse($validated['starts_at']),
-            'ends_at' => Carbon::parse($validated['ends_at']),
-            'leader_person_id' => $request->user()->person?->id,
-            'status' => 'scheduled',
-        ]);
+        $weeksCount = max(1, (int) ($validated['weeks_count'] ?? 1));
+        $seriesId = $weeksCount > 1 ? 'SER-'.strtoupper(Str::random(6)) : null;
+        $firstMeeting = null;
 
-        if (! empty($validated['segment_title_ar'])) {
-            $segment = MeetingSegment::create([
-                'scout_meeting_id' => $meeting->id,
-                'sort_order' => 1,
-                'title_ar' => $validated['segment_title_ar'],
-                'planned_duration_minutes' => $validated['segment_minutes'] ?? 30,
+        for ($w = 0; $w < $weeksCount; $w++) {
+            $start = Carbon::parse($validated['starts_at'])->addWeeks($w);
+            $end = Carbon::parse($validated['ends_at'])->addWeeks($w);
+
+            $meeting = ScoutMeeting::create([
+                'season_id' => $validated['season_id'],
+                'unit_id' => $validated['unit_id'],
+                'venue_id' => $validated['venue_id'] ?? null,
+                'series_id' => $seriesId,
+                'title_ar' => $weeksCount > 1 ? $validated['title_ar'].' (#'.($w + 1).')' : $validated['title_ar'],
+                'starts_at' => $start,
+                'ends_at' => $end,
                 'leader_person_id' => $request->user()->person?->id,
+                'status' => 'scheduled',
             ]);
 
-            if ($this->features->isEnabled('M17', $meeting->unit_id)) {
-                $this->education->syncTasksForSegment($segment, $request->user());
+            if ($w === 0) {
+                $firstMeeting = $meeting;
+            }
+
+            if (! empty($validated['segment_title_ar'])) {
+                $segment = MeetingSegment::create([
+                    'scout_meeting_id' => $meeting->id,
+                    'sort_order' => 1,
+                    'title_ar' => $validated['segment_title_ar'],
+                    'planned_duration_minutes' => $validated['segment_minutes'] ?? 30,
+                    'leader_person_id' => $request->user()->person?->id,
+                ]);
+
+                if ($this->features->isEnabled('M17', $meeting->unit_id)) {
+                    $this->education->syncTasksForSegment($segment, $request->user());
+                }
             }
         }
 
-        $this->audit->log('meeting.created', $request->user(), $meeting, "جدولة اجتماع كشفي: {$meeting->title_ar}");
+        $this->audit->log('meeting.created', $request->user(), $firstMeeting, "جدولة اجتماع كشفي ({$weeksCount} أسابيع): {$firstMeeting->title_ar}");
 
-        return redirect()->route('leader.meetings.live', $meeting)->with('status', 'تمت جدولة الاجتماع وفتح لوحة التنفيذ.');
+        return redirect()->route('leader.meetings.live', $firstMeeting)->with('status', $weeksCount > 1 ? "تم إنشاء سلسلة {$weeksCount} اجتماعات دورية." : 'تمت جدولة الاجتماع وفتح لوحة التنفيذ.');
     }
 
     public function liveMeeting(Request $request, ScoutMeeting $meeting): View
@@ -140,7 +171,7 @@ class LeaderController extends Controller
             abort(403, 'لا تقع هذه الوحدة ضمن نطاق صلاحياتك.');
         }
 
-        $meeting->load(['unit.smallTeams', 'segments.aspect', 'attendanceSession.records.person', 'rollCallRounds.entries.person']);
+        $meeting->load(['unit.smallTeams', 'segments.aspect', 'attendanceSession.records.person', 'rollCallRounds.entries.person', 'externalParticipants']);
 
         $rosterMembers = ScoutMembership::with('person')
             ->where('unit_id', $meeting->unit_id)
@@ -360,7 +391,7 @@ class LeaderController extends Controller
         $unitIds = $this->authz->authorizedUnitIds($request->user());
         $personId = $request->user()->person?->id;
 
-        $tasks = OperationalTask::with(['assignee', 'unit'])
+        $tasks = OperationalTask::with(['assignee', 'unit', 'preparation'])
             ->where(function ($q) use ($personId, $unitIds): void {
                 if ($personId) {
                     $q->where('assignee_person_id', $personId);
@@ -372,6 +403,7 @@ class LeaderController extends Controller
 
         return view('leader.tasks', [
             'tasks' => $tasks,
+            'units' => Unit::whereIn('id', $unitIds)->get(),
             'people' => Person::orderBy('full_name_ar')->limit(100)->get(),
         ]);
     }
@@ -423,9 +455,30 @@ class LeaderController extends Controller
             ->where('is_current', true)
             ->get();
 
+        $personIds = $memberships->pluck('person_id')->filter();
+        $draftSelfAssessments = Evaluation::with(['person', 'skill'])
+            ->whereIn('person_id', $personIds)
+            ->where('approval_status', 'draft')
+            ->latest()
+            ->get();
+
+        $approvedEvaluations = Evaluation::with(['person', 'skill'])
+            ->whereIn('person_id', $personIds)
+            ->where('approval_status', 'approved')
+            ->latest()
+            ->limit(25)
+            ->get();
+
+        $skillGaps = $unitIds->isNotEmpty() ? $this->education->unitSkillGaps((int) $unitIds->first()) : collect();
+
         return view('leader.roster', [
             'memberships' => $memberships,
             'units' => Unit::whereIn('id', $unitIds)->get(),
+            'skills' => Skill::orderBy('title_ar')->limit(80)->get(),
+            'draftSelfAssessments' => $draftSelfAssessments,
+            'approvedEvaluations' => $approvedEvaluations,
+            'skillGaps' => $skillGaps,
+            'upcomingMeetings' => ScoutMeeting::whereIn('unit_id', $unitIds)->whereNotIn('status', ['cancelled', 'closed'])->orderBy('starts_at')->get(),
             'features' => $this->features,
         ]);
     }
@@ -478,5 +531,160 @@ class LeaderController extends Controller
         }
 
         return back()->with('status', 'تم اعتماد التحديث الصحي.');
+    }
+
+    public function addSegment(Request $request, ScoutMeeting $meeting): RedirectResponse
+    {
+        $validated = $request->validate([
+            'title_ar' => ['required', 'string', 'max:180'],
+            'educational_aspect_id' => ['nullable', 'exists:educational_aspects,id'],
+            'planned_duration_minutes' => ['required', 'integer', 'min:5', 'max:240'],
+        ]);
+
+        $segment = MeetingSegment::create([
+            'scout_meeting_id' => $meeting->id,
+            'sort_order' => ((int) $meeting->segments()->max('sort_order')) + 1,
+            'title_ar' => $validated['title_ar'],
+            'educational_aspect_id' => $validated['educational_aspect_id'] ?? null,
+            'planned_duration_minutes' => $validated['planned_duration_minutes'],
+            'leader_person_id' => $request->user()->person?->id,
+            'execution_status' => 'pending',
+        ]);
+
+        if ($this->features->isEnabled('M17', $meeting->unit_id)) {
+            $this->education->syncTasksForSegment($segment, $request->user());
+        }
+
+        return back()->with('status', "تمت إضافة فقرة ({$segment->title_ar}) للبرنامج الزمني.");
+    }
+
+    public function addExternalParticipant(Request $request, ScoutMeeting $meeting): RedirectResponse
+    {
+        $validated = $request->validate([
+            'name_ar' => ['required', 'string', 'max:150'],
+            'role_label' => ['required', 'in:guest,external_trainer,volunteer,parent_visitor'],
+            'phone' => ['nullable', 'string', 'max:40'],
+            'organization' => ['nullable', 'string', 'max:150'],
+        ]);
+
+        MeetingExternalParticipant::create([
+            'scout_meeting_id' => $meeting->id,
+            ...$validated,
+        ]);
+
+        return back()->with('status', "تم تسجيل المشارك الخارجي ({$validated['name_ar']}) دون إنشاء عضوية دائمة (§33).");
+    }
+
+    public function closeMeeting(Request $request, ScoutMeeting $meeting): RedirectResponse
+    {
+        try {
+            $closed = $this->attendance->closeMeeting($meeting, $request->user());
+        } catch (ValidationException $e) {
+            return back()->withErrors($e->errors());
+        }
+
+        return back()->with('status', 'تم إغلاق الاجتماع وحفظ التقرير الختامي: حضور '.$closed->close_summary['present'].' من '.$closed->close_summary['expected'].'.');
+    }
+
+    public function correctAttendance(Request $request, AttendanceRecord $record): RedirectResponse
+    {
+        $validated = $request->validate([
+            'status' => ['required', 'in:'.implode(',', array_map(static fn (AttendanceStatus $s): string => $s->value, AttendanceStatus::cases()))],
+            'reason' => ['required', 'string', 'max:400'],
+        ]);
+
+        $this->attendance->correctAttendanceRecord(
+            $record,
+            AttendanceStatus::from($validated['status']),
+            $request->user(),
+            $validated['reason']
+        );
+
+        return back()->with('status', 'تم تصحيح حالة الحضور مع حفظ التوقيت والسبب في سجل المراجعة.');
+    }
+
+    public function syncOfflineAttendance(Request $request, AttendanceSession $session): RedirectResponse
+    {
+        $validated = $request->validate(['scans_json' => ['required', 'string']]);
+        $scans = json_decode($validated['scans_json'], true);
+        if (! is_array($scans)) {
+            return back()->withErrors(['scans_json' => 'تنسيق حزمة المزامنة غير صالح.']);
+        }
+
+        $stats = $this->attendance->syncOfflineEntries($session, $scans, $request->user());
+
+        return back()->with('status', "مزامنة الحضور دون اتصال: معالجة {$stats['processed']} — مقبول {$stats['accepted']} — مكرر {$stats['duplicates']} — مرفوض {$stats['rejected']}.");
+    }
+
+    public function updateAbsenceFollowup(Request $request, AbsenceFollowup $followup): RedirectResponse
+    {
+        $validated = $request->validate([
+            'note' => ['required', 'string', 'max:500'],
+            'close' => ['nullable', 'boolean'],
+        ]);
+
+        $this->attendance->updateAbsenceFollowup($followup, $validated['note'], $request->boolean('close'), $request->user());
+
+        return back()->with('status', $request->boolean('close') ? 'تم إغلاق متابعة الغياب بعد التوثيق.' : 'تم تسجيل محاولة التواصل والمتابعة.');
+    }
+
+    public function convertInspectionItem(Request $request, InspectionItem $item): RedirectResponse
+    {
+        $task = $this->attendance->convertInspectionItemToTask($item, $request->user());
+
+        return back()->with('status', "تم تحويل ملاحظة الجاهزية إلى مهمة معالجة (#{$task->id}).");
+    }
+
+    public function profile(Request $request): View
+    {
+        $person = $request->user()->person;
+
+        return view('leader.profile', [
+            'user' => $request->user(),
+            'person' => $person,
+            'assignments' => $person ? OrganizationalAssignment::with('season')->where('person_id', $person->id)->latest('starts_at')->get() : collect(),
+            'qualifications' => $person ? LeaderQualification::where('person_id', $person->id)->latest()->get() : collect(),
+            'serviceHours' => $person ? ServiceParticipation::where('person_id', $person->id)->sum('hours') : 0,
+            'executedSegmentsCount' => $person ? MeetingSegment::where('leader_person_id', $person->id)->where('execution_status', 'executed')->count() : 0,
+            'features' => $this->features,
+        ]);
+    }
+
+    public function submitQualification(Request $request): RedirectResponse
+    {
+        if (! $this->features->isEnabled('M25')) {
+            return back()->withErrors(['feature' => 'ميزة تأهيل القادة والدراسات (M25) معطلة.']);
+        }
+
+        $person = $request->user()->person;
+        if (! $person) {
+            return back()->withErrors(['person' => 'يجب ربط حسابك بملف شخصي لتقديم المؤهل.']);
+        }
+
+        $validated = $request->validate([
+            'title_ar' => ['required', 'string', 'max:180'],
+            'track_stage' => ['required', 'in:candidate,assistant_in_training,studies,supervised_practice,qualified_assistant,unit_leader,wood_badge'],
+            'issuing_body' => ['nullable', 'string', 'max:150'],
+            'issued_at' => ['nullable', 'date'],
+            'expires_at' => ['nullable', 'date'],
+            'proof_file' => ['nullable', 'file', 'mimes:pdf,jpg,jpeg,png,webp', 'max:5120'],
+        ]);
+
+        $proofPath = $request->hasFile('proof_file')
+            ? $request->file('proof_file')->store('qualification-proofs', 'public')
+            : null;
+
+        LeaderQualification::create([
+            'person_id' => $person->id,
+            'title_ar' => $validated['title_ar'],
+            'track_stage' => $validated['track_stage'],
+            'issuing_body' => $validated['issuing_body'] ?? null,
+            'issued_at' => $validated['issued_at'] ?? null,
+            'expires_at' => $validated['expires_at'] ?? null,
+            'proof_path' => $proofPath,
+            'status' => 'submitted',
+        ]);
+
+        return back()->with('status', 'تم رفع المؤهل/الدراسة لإشعار مسؤول التأهيل قبل الاعتماد الرسمي (§13.5).');
     }
 }

@@ -6,6 +6,7 @@ use App\Enums\NominationStatus;
 use App\Enums\SkillMasteryStatus;
 use App\Enums\TaskStatus;
 use App\Models\Badge;
+use App\Models\Ceremony;
 use App\Models\CurriculumLevel;
 use App\Models\EducationalPlan;
 use App\Models\Evaluation;
@@ -19,6 +20,7 @@ use App\Models\Person;
 use App\Models\PlanItem;
 use App\Models\PromotionNomination;
 use App\Models\ScoutMeeting;
+use App\Models\ScoutMembership;
 use App\Models\SessionPreparation;
 use App\Models\Skill;
 use App\Models\UniformRequest;
@@ -593,5 +595,161 @@ class EducationAndPlanningService
         }
 
         return $meeting->deputy_person_id ?? $meeting->leader_person_id;
+    }
+
+    public function approveDraftEvaluation(Evaluation $draft, User $approver, SkillMasteryStatus $officialStatus, ?string $notes = null): Evaluation
+    {
+        $draft->update([
+            'is_official' => true,
+            'result_status' => $officialStatus,
+            'approval_status' => 'approved',
+            'approved_by' => $approver->id,
+            'approved_at' => now(),
+            'evidence_notes' => $notes ? trim(($draft->evidence_notes ?? '').' | اعتماد القائد: '.$notes) : $draft->evidence_notes,
+        ]);
+
+        $this->syncSkillProgressAndCheckEligibility($draft->person, $draft->skill, $draft);
+        $this->audit->log('evaluation.approved_from_draft', $approver, $draft, 'اعتماد وتوثيق تقييم/تقييم ذاتي');
+
+        return $draft->fresh();
+    }
+
+    public function correctApprovedEvaluation(Evaluation $original, User $actor, SkillMasteryStatus $newStatus, string $reason): Evaluation
+    {
+        return DB::transaction(function () use ($original, $actor, $newStatus, $reason): Evaluation {
+            $correction = Evaluation::create([
+                'person_id' => $original->person_id,
+                'small_team_id' => $original->small_team_id,
+                'skill_id' => $original->skill_id,
+                'curriculum_id' => $original->curriculum_id,
+                'meeting_segment_id' => $original->meeting_segment_id,
+                'evaluator_person_id' => $actor->person?->id,
+                'evaluation_type' => 'correction',
+                'result_status' => $newStatus,
+                'evidence_notes' => $reason,
+                'is_official' => true,
+                'approval_status' => 'approved',
+                'approved_by' => $actor->id,
+                'approved_at' => now(),
+                'previous_evaluation_id' => $original->id,
+                'correction_reason' => $reason,
+            ]);
+
+            $this->syncSkillProgressAndCheckEligibility($original->person, $original->skill, $correction);
+            $this->audit->log('evaluation.corrected', $actor, $correction, $reason, ['old_eval_id' => $original->id, 'old_status' => $original->result_status->value], ['new_status' => $newStatus->value]);
+
+            return $correction;
+        });
+    }
+
+    public function batchEvaluateSkill(array $personIds, Skill $skill, SkillMasteryStatus $status, User $evaluator, ?string $notes = null, ?int $segmentId = null): int
+    {
+        $count = 0;
+        foreach ($personIds as $pid) {
+            $member = Person::find($pid);
+            if (! $member) {
+                continue;
+            }
+            $this->recordEvaluation($member, $skill, $status, $evaluator->person, 'collective_matrix', true, $evaluator, $notes, $segmentId);
+            $count++;
+        }
+
+        return $count;
+    }
+
+    public function unitSkillGaps(int $unitId): Collection
+    {
+        $memberIds = ScoutMembership::where('unit_id', $unitId)
+            ->where('is_current', true)
+            ->whereIn('status', ['active', 'new_applicant'])
+            ->pluck('person_id');
+
+        if ($memberIds->isEmpty()) {
+            return collect();
+        }
+
+        $skills = Skill::with('aspect')->limit(40)->get();
+
+        return $skills->map(function (Skill $skill) use ($memberIds): array {
+            $masteredIds = MemberSkillProgress::whereIn('person_id', $memberIds)
+                ->where('skill_id', $skill->id)
+                ->where('current_status', SkillMasteryStatus::Mastered->value)
+                ->pluck('person_id')
+                ->all();
+
+            $missingCount = $memberIds->diff($masteredIds)->count();
+
+            return [
+                'skill' => $skill,
+                'missing_count' => $missingCount,
+                'total_members' => $memberIds->count(),
+            ];
+        })->filter(fn (array $row): bool => $row['missing_count'] > 0)
+            ->sortByDesc('missing_count')
+            ->values();
+    }
+
+    public function createTherapeuticSegment(ScoutMeeting $meeting, Skill $skill, User $actor): MeetingSegment
+    {
+        $nextOrder = ((int) $meeting->segments()->max('sort_order')) + 1;
+        $segment = MeetingSegment::create([
+            'scout_meeting_id' => $meeting->id,
+            'sort_order' => $nextOrder,
+            'title_ar' => 'فقرة علاجية لمهارة: '.$skill->title_ar,
+            'segment_type' => 'therapeutic',
+            'educational_aspect_id' => $skill->educational_aspect_id,
+            'skill_ids' => [$skill->id],
+            'planned_duration_minutes' => 30,
+            'leader_person_id' => $actor->person?->id,
+            'tools_needed' => $skill->tools_required ?? [],
+            'execution_status' => 'pending',
+        ]);
+
+        $this->syncTasksForSegment($segment, $actor);
+        $this->audit->log('segment.therapeutic_created', $actor, $segment, "إنشاء فقرة علاجية لمهارة {$skill->title_ar}");
+
+        return $segment;
+    }
+
+    public function rejectOrDeferNomination(PromotionNomination $nomination, User $actor, string $decision, string $reason): PromotionNomination
+    {
+        $status = $decision === 'defer' ? NominationStatus::Deferred : NominationStatus::Rejected;
+        $nomination->update([
+            'status' => $status,
+            'exception_reason' => $reason,
+            'reviewed_by' => $actor->id,
+        ]);
+
+        $this->audit->log("nomination.{$status->value}", $actor, $nomination, $reason);
+
+        return $nomination->fresh();
+    }
+
+    public function deliverCeremonyNomination(PromotionNomination $nomination, Ceremony $ceremony, User $actor): PromotionNomination
+    {
+        $nomination->update([
+            'ceremony_id' => $ceremony->id,
+            'delivery_status' => 'delivered',
+        ]);
+
+        $this->audit->log('ceremony.nomination_delivered', $actor, $nomination, "تسليم خلال مراسم: {$ceremony->title_ar}");
+
+        return $nomination->fresh();
+    }
+
+    public function replaceCertificate(GeneralCertificate $original, User $actor, string $reason, string $newTitle): GeneralCertificate
+    {
+        return DB::transaction(function () use ($original, $actor, $reason, $newTitle): GeneralCertificate {
+            $replacement = $this->issueCertificate($original->person, $newTitle, $original->certificate_type, $actor, $original->event_name);
+            $original->update([
+                'status' => 'cancelled',
+                'cancellation_reason' => $reason,
+                'replaced_by_id' => $replacement->id,
+            ]);
+
+            $this->audit->log('certificate.replaced', $actor, $original, $reason, [], ['replacement_id' => $replacement->id]);
+
+            return $replacement;
+        });
     }
 }

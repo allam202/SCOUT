@@ -8,13 +8,16 @@ use App\Models\Camp;
 use App\Models\CampLodging;
 use App\Models\CampRegistration;
 use App\Models\CampTransport;
+use App\Models\CashAdvance;
 use App\Models\Competition;
 use App\Models\CompetitionScore;
 use App\Models\ConsentRecord;
 use App\Models\CouncilDecision;
 use App\Models\CustodyRecord;
+use App\Models\Donation;
 use App\Models\EquipmentReservation;
 use App\Models\FeeDefinition;
+use App\Models\FeeExemption;
 use App\Models\FinancialTransaction;
 use App\Models\ImportBatch;
 use App\Models\InventoryItem;
@@ -28,6 +31,7 @@ use App\Models\ScoutMembership;
 use App\Models\Season;
 use App\Models\SmallTeam;
 use App\Models\Treasury;
+use App\Models\UniformRequest;
 use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -602,5 +606,171 @@ class OperationsFinanceInventoryService
             'created_by' => $actor->id,
             'approved_by' => $status === 'executed' ? $actor->id : null,
         ]);
+    }
+
+    public function grantFeeExemption(MemberDue $due, float $amount, string $type, string $reason, User $actor): FeeExemption
+    {
+        return DB::transaction(function () use ($due, $amount, $type, $reason, $actor): FeeExemption {
+            $maxExemptable = $due->remainingAmount();
+            $grant = min($amount, $maxExemptable);
+            if ($grant <= 0) {
+                throw ValidationException::withMessages(['amount' => 'المستحق مسدد أو معفى بالكامل مسبقاً.']);
+            }
+
+            $exemption = FeeExemption::create([
+                'member_due_id' => $due->id,
+                'request_type' => $type,
+                'amount' => $grant,
+                'reason' => $reason,
+                'requested_by_user_id' => $actor->id,
+                'status' => 'approved',
+                'approved_by' => $actor->id,
+            ]);
+
+            $newExempted = (float) $due->amount_exempted + $grant;
+            $remaining = (float) $due->amount_due - (float) $due->amount_paid - $newExempted;
+
+            $due->update([
+                'amount_exempted' => $newExempted,
+                'status' => $remaining <= 0.001 ? 'exempt' : $due->status,
+            ]);
+
+            $this->audit->log('finance.exemption_granted', $actor, $exemption, $reason);
+
+            return $exemption;
+        });
+    }
+
+    public function rejectPaymentSubmission(PaymentSubmission $submission, User $actor, string $reason): PaymentSubmission
+    {
+        $submission->update([
+            'status' => 'rejected',
+            'verified_by' => $actor->id,
+            'verified_at' => now(),
+        ]);
+
+        $this->audit->log('finance.payment_rejected', $actor, $submission, $reason);
+
+        return $submission->fresh();
+    }
+
+    public function recordDonation(array $data, User $actor, ?InventoryItem $inKindItem = null, int $inKindQty = 0): Donation
+    {
+        return DB::transaction(function () use ($data, $actor, $inKindItem, $inKindQty): Donation {
+            $receipt = 'DON-'.strtoupper(Str::random(7));
+            $movementId = null;
+
+            if ($data['donation_type'] === 'cash' && ! empty($data['treasury_id']) && (float) $data['amount'] > 0) {
+                $tx = FinancialTransaction::create([
+                    'treasury_id' => $data['treasury_id'],
+                    'tx_type' => 'income',
+                    'category_ar' => 'تبرع / رعاية: '.($data['designated_purpose'] ?? 'عام'),
+                    'amount' => $data['amount'],
+                    'currency' => 'EGP',
+                    'tx_date' => now()->toDateString(),
+                    'counterparty' => $data['donor_name'],
+                    'status' => 'approved',
+                    'submitted_by' => $actor->id,
+                    'approved_by' => $actor->id,
+                ]);
+                $this->settleFinancialTransaction($tx, $actor);
+            } elseif ($data['donation_type'] === 'in_kind' && $inKindItem && $inKindQty > 0 && $this->features->isEnabled('M29')) {
+                $inKindItem->increment('qty_available', $inKindQty);
+                $mov = InventoryMovement::create([
+                    'inventory_item_id' => $inKindItem->id,
+                    'warehouse_id' => $inKindItem->warehouse_id,
+                    'movement_type' => 'donation',
+                    'quantity' => $inKindQty,
+                    'notes' => 'تبرع عيني من: '.$data['donor_name'],
+                    'performed_by' => $actor->id,
+                ]);
+                $movementId = $mov->id;
+            }
+
+            return Donation::create([
+                'donor_name' => $data['donor_name'],
+                'donation_type' => $data['donation_type'],
+                'amount' => $data['donation_type'] === 'cash' ? (float) ($data['amount'] ?? 0) : 0,
+                'description' => $data['description'] ?? null,
+                'designated_purpose' => $data['designated_purpose'] ?? null,
+                'received_at' => now()->toDateString(),
+                'receipt_number' => $receipt,
+                'treasury_id' => $data['treasury_id'] ?? null,
+                'inventory_movement_id' => $movementId,
+            ]);
+        });
+    }
+
+    public function settleCashAdvance(CashAdvance $advance, float $spentAmount, array $lines, User $actor): CashAdvance
+    {
+        return DB::transaction(function () use ($advance, $spentAmount, $lines, $actor): CashAdvance {
+            $treasury = Treasury::lockForUpdate()->findOrFail($advance->treasury_id);
+            $diff = (float) $advance->amount_issued - $spentAmount;
+
+            if ($diff > 0) {
+                $treasury->increment('current_balance', $diff);
+            }
+
+            $advance->update([
+                'amount_settled' => $spentAmount,
+                'expense_lines' => $lines,
+                'status' => 'closed',
+                'approved_by' => $actor->id,
+            ]);
+
+            $this->audit->log('finance.advance_settled', $actor, $advance, "تسوية سلفة: منصرف {$spentAmount} ومتبقي مسترد {$diff}");
+
+            return $advance->fresh();
+        });
+    }
+
+    public function deliverUniformRequest(UniformRequest $req, User $actor): UniformRequest
+    {
+        if ($req->inventory_item_id && $this->features->isEnabled('M29')) {
+            $item = InventoryItem::lockForUpdate()->find($req->inventory_item_id);
+            if (! $item || $item->freeQuantity() < $req->quantity) {
+                $req->update(['status' => 'awaiting_stock']);
+
+                return $req->fresh();
+            }
+
+            $item->decrement('qty_available', $req->quantity);
+            InventoryMovement::create([
+                'inventory_item_id' => $item->id,
+                'warehouse_id' => $item->warehouse_id,
+                'movement_type' => 'consume',
+                'quantity' => $req->quantity,
+                'reference_type' => UniformRequest::class,
+                'reference_id' => $req->id,
+                'notes' => 'تسليم زي / شارة مادية (M30)',
+                'performed_by' => $actor->id,
+            ]);
+        }
+
+        $req->update(['status' => 'delivered']);
+        $this->audit->log('uniform.delivered', $actor, $req, 'تسليم زي/شارة مادية');
+
+        return $req->fresh();
+    }
+
+    public function closeCamp(Camp $camp, User $actor): Camp
+    {
+        $report = [
+            'accepted_count' => $camp->registrations()->where('status', 'accepted')->count(),
+            'waitlisted_count' => $camp->registrations()->where('status', 'waitlisted')->count(),
+            'slots_count' => $camp->programSlots()->count(),
+            'meals_count' => $camp->meals()->count(),
+            'closed_at' => now()->toIso8601String(),
+            'closed_by' => $actor->id,
+        ];
+
+        $camp->update([
+            'status' => 'closed',
+            'closure_report' => $report,
+        ]);
+
+        $this->audit->log('camp.closed', $actor, $camp, 'إغلاق المعسكر واعتماد التقرير الختامي', [], $report);
+
+        return $camp->fresh();
     }
 }

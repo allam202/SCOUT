@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Announcement;
 use App\Models\AttendanceExcuse;
 use App\Models\AttendanceRecord;
 use App\Models\AttendanceSession;
@@ -84,6 +85,10 @@ class ParentPortalController extends Controller
             ->latest()
             ->get();
 
+        $announcements = $this->features->isEnabled('M35')
+            ? Announcement::whereIn('target_portal', ['all', 'parent'])->latest('publish_at')->limit(5)->get()
+            : collect();
+
         return view('parent.index', [
             'guardian' => $guardian,
             'children' => $children,
@@ -94,6 +99,7 @@ class ParentPortalController extends Controller
             'openDues' => $openDues,
             'consents' => $consents,
             'threads' => $threads,
+            'announcements' => $announcements,
             'units' => Unit::whereIn('id', $unitIds)->get(),
             'openSessions' => AttendanceSession::with('meeting')->where('status', 'open')->latest()->limit(10)->get(),
             'features' => $this->features,

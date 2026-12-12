@@ -48,10 +48,12 @@
         <section class="s12 card space-y-3">
             <h2 class="text-lg font-bold">مسارات الإدارة والتشغيل</h2>
             <div class="flex flex-wrap gap-2">
+                <a href="{{ route('management.people.index') }}" class="btn glass">سجل الأفراد والملفات (ORG)</a>
                 <a href="{{ route('management.organization') }}" class="btn glass">الهيكل والمراحل والوحدات والمواسم</a>
                 <a href="{{ route('management.education') }}" class="btn glass">الجوانب والمناهج والخطط والترقيات والشهادات</a>
                 <a href="{{ route('management.operations') }}" class="btn glass">المالية والمخزن والمعسكرات والاستيراد</a>
                 <a href="{{ route('management.approvals') }}" class="btn glass">صندوق الاعتمادات والفحص المزدوج</a>
+                <a href="{{ route('management.settings') }}" class="btn glass">تعريف المجموعة واللائحة</a>
                 @if($features->isEnabled('M36'))
                     <a href="{{ route('management.reports.index') }}" class="btn glass">حزمة الـ 23 تقريراً</a>
                 @endif

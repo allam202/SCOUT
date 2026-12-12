@@ -3,18 +3,24 @@
 namespace App\Http\Controllers;
 
 use App\Enums\AttendanceMethod;
+use App\Enums\CardStatus;
 use App\Enums\SkillMasteryStatus;
+use App\Enums\TaskStatus;
 use App\Models\AttendanceRecord;
 use App\Models\AttendanceSession;
 use App\Models\Camp;
 use App\Models\GeneralCertificate;
 use App\Models\MemberSkillProgress;
+use App\Models\OperationalTask;
 use App\Models\PromotionNomination;
+use App\Models\ScoutCard;
 use App\Models\ScoutMeeting;
 use App\Models\Skill;
 use App\Services\AttendanceAndSafetyService;
+use App\Services\AuditService;
 use App\Services\EducationAndPlanningService;
 use App\Services\FeatureRegistryService;
+use App\Services\MembershipAndTransferService;
 use App\Services\OperationsFinanceInventoryService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -28,6 +34,8 @@ class MemberPortalController extends Controller
         private AttendanceAndSafetyService $attendance,
         private EducationAndPlanningService $education,
         private OperationsFinanceInventoryService $ops,
+        private MembershipAndTransferService $membership,
+        private AuditService $audit,
     ) {}
 
     public function index(Request $request): View
@@ -146,5 +154,71 @@ class MemberPortalController extends Controller
         $this->ops->registerForCamp($camp, $person);
 
         return back()->with('status', "تم تسجيلك في ({$camp->title_ar}).");
+    }
+
+    public function requestCorrection(Request $request): RedirectResponse
+    {
+        $person = $request->user()->person;
+        if (! $person) {
+            return back()->withErrors(['person' => 'لا يوجد ملف كشفي مرتبط بالحساب.']);
+        }
+
+        $validated = $request->validate(['details' => ['required', 'string', 'max:600']]);
+        $membership = $person->currentMembership;
+
+        OperationalTask::create([
+            'source_type' => 'member_correction_request',
+            'source_id' => $person->id,
+            'unit_id' => $membership?->unit_id,
+            'title_ar' => 'طلب تصحيح بيانات كشفية: '.$person->full_name_ar,
+            'description_ar' => $validated['details'],
+            'task_kind' => 'general',
+            'status' => TaskStatus::New,
+        ]);
+
+        $this->audit->log('member.correction_requested', $request->user(), $person, $validated['details']);
+
+        return back()->with('status', 'تم إرسال طلب تصحيح البيانات لقائد الوحدة لمراجعته (§15.1).');
+    }
+
+    public function reportLostCard(Request $request, ScoutCard $card): RedirectResponse
+    {
+        $person = $request->user()->person;
+        if (! $person || (int) $card->person_id !== (int) $person->id) {
+            abort(403, 'لا تملك صلاحية تعديل هذه البطاقة.');
+        }
+
+        $this->membership->reportCardLostOrSuspended($card, CardStatus::Lost, $request->user(), 'بلاغ فقدان ذاتي من الفرد (§15.1)');
+
+        return back()->with('status', 'تم الإبلاغ عن فقدان البطاقة وإيقافها فوراً حفاظاً على الأمان.');
+    }
+
+    public function proposePatrolTask(Request $request): RedirectResponse
+    {
+        $user = $request->user();
+        if (! $user->hasAnyRole(['patrol_leader', 'patrol_deputy'])) {
+            abort(403, 'هذه الصلاحية لعريف الطليعة أو رئيس السداسية فقط (§15.4).');
+        }
+
+        $person = $user->person;
+        $membership = $person?->currentMembership;
+        $validated = $request->validate([
+            'title_ar' => ['required', 'string', 'max:180'],
+            'description_ar' => ['nullable', 'string', 'max:500'],
+        ]);
+
+        OperationalTask::create([
+            'source_type' => 'patrol_proposal',
+            'source_id' => $membership?->small_team_id,
+            'unit_id' => $membership?->unit_id,
+            'title_ar' => 'مقترح عريف الطليعة: '.$validated['title_ar'],
+            'description_ar' => $validated['description_ar'] ?? null,
+            'task_kind' => 'general',
+            'assignee_person_id' => $person?->id,
+            'reviewer_person_id' => $membership?->smallTeam?->adult_supervisor_person_id,
+            'status' => TaskStatus::AwaitingConfirmation,
+        ]);
+
+        return back()->with('status', 'تم تسجيل مقترح الطليعة تحت إشراف القائد البالغ.');
     }
 }

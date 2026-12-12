@@ -16,6 +16,7 @@ use App\Models\AttendanceSession;
 use App\Models\ChildHandover;
 use App\Models\EquipmentReservation;
 use App\Models\GuardianLink;
+use App\Models\InspectionItem;
 use App\Models\MeetingSegment;
 use App\Models\OperationalTask;
 use App\Models\OrganizationalAssignment;
@@ -562,5 +563,155 @@ class AttendanceAndSafetyService
                 ]
             );
         }
+    }
+
+    public function closeMeeting(ScoutMeeting $meeting, User $actor): ScoutMeeting
+    {
+        $openRollCalls = RollCallRound::where('scout_meeting_id', $meeting->id)->where('status', 'open')->count();
+        if ($openRollCalls > 0) {
+            throw ValidationException::withMessages([
+                'roll_call' => 'لا يمكن إغلاق الاجتماع مع وجود جولة تمام ميداني مفتوحة لم تُغلق بعد (§35).',
+            ]);
+        }
+
+        return DB::transaction(function () use ($meeting, $actor): ScoutMeeting {
+            $session = $meeting->attendanceSession;
+            if ($session && $session->status === 'open') {
+                $this->closeAttendanceSession($session, $actor, true);
+            }
+
+            $records = $session ? $session->records()->get() : collect();
+            $presentCount = $records->filter(fn (AttendanceRecord $r): bool => in_array($r->status, [
+                AttendanceStatus::PresentOnTime,
+                AttendanceStatus::Late,
+                AttendanceStatus::PartiallyPresent,
+                AttendanceStatus::LeftEarly,
+            ], true))->count();
+
+            $summary = [
+                'expected' => $records->where('expected', true)->count(),
+                'present' => $presentCount,
+                'segments_total' => $meeting->segments()->count(),
+                'segments_executed' => $meeting->segments()->whereIn('execution_status', ['executed', 'partially_executed'])->count(),
+                'closed_at' => now()->toIso8601String(),
+                'closed_by' => $actor->id,
+            ];
+
+            $meeting->update([
+                'status' => MeetingStatus::Closed,
+                'actual_ended_at' => now(),
+                'close_summary' => $summary,
+            ]);
+
+            $this->audit->log('meeting.closed', $actor, $meeting, 'إغلاق الاجتماع وتوليد التقرير الميداني المجمع', [], $summary);
+
+            return $meeting->fresh();
+        });
+    }
+
+    public function correctAttendanceRecord(AttendanceRecord $record, AttendanceStatus $newStatus, User $actor, string $reason): AttendanceRecord
+    {
+        $history = $record->correction_history ?? [];
+        $history[] = [
+            'at' => now()->toIso8601String(),
+            'old_status' => $record->status->value,
+            'new_status' => $newStatus->value,
+            'reason' => $reason,
+            'by' => $actor->id,
+        ];
+
+        $record->update([
+            'status' => $newStatus,
+            'correction_history' => $history,
+        ]);
+
+        $this->audit->log('attendance.corrected', $actor, $record, $reason, ['status' => $history[count($history) - 1]['old_status']], ['status' => $newStatus->value]);
+
+        return $record->fresh();
+    }
+
+    /**
+     * Batch sync offline scans idempotently (Spec §37 & §82).
+     *
+     * @return array{processed: int, accepted: int, duplicates: int, rejected: int}
+     */
+    public function syncOfflineEntries(AttendanceSession $session, array $scans, User $actor): array
+    {
+        $stats = ['processed' => 0, 'accepted' => 0, 'duplicates' => 0, 'rejected' => 0];
+
+        usort($scans, static fn (array $a, array $b): int => strcmp((string) ($a['occurred_at'] ?? ''), (string) ($b['occurred_at'] ?? '')));
+
+        foreach ($scans as $scan) {
+            $stats['processed']++;
+            $method = AttendanceMethod::tryFrom((string) ($scan['method'] ?? 'qr')) ?? AttendanceMethod::Qr;
+            $occurredAt = ! empty($scan['occurred_at']) ? Carbon::parse((string) $scan['occurred_at']) : now();
+            $person = ! empty($scan['person_id']) ? Person::find($scan['person_id']) : null;
+
+            $res = $this->recordScanOrEntry(
+                $session,
+                $method,
+                $actor,
+                $person,
+                $scan['card_identifier'] ?? null,
+                (string) ($scan['direction'] ?? 'in'),
+                null,
+                $scan['temp_code'] ?? null,
+                $occurredAt
+            );
+
+            if ($res['outcome'] === 'accepted') {
+                $stats['accepted']++;
+            } elseif ($res['outcome'] === 'duplicate_ignored') {
+                $stats['duplicates']++;
+            } else {
+                $stats['rejected']++;
+            }
+        }
+
+        return $stats;
+    }
+
+    public function updateAbsenceFollowup(AbsenceFollowup $followup, string $note, bool $close, User $actor): AbsenceFollowup
+    {
+        $attempts = $followup->contact_attempts ?? [];
+        $attempts[] = [
+            'at' => now()->toIso8601String(),
+            'by' => $actor->name,
+            'note' => $note,
+        ];
+
+        $followup->update([
+            'contact_attempts' => $attempts,
+            'status' => $close ? 'closed' : 'contacted',
+            'closed_by' => $close ? $actor->id : null,
+        ]);
+
+        $this->audit->log('absence_followup.updated', $actor, $followup, $note);
+
+        return $followup->fresh();
+    }
+
+    public function convertInspectionItemToTask(InspectionItem $item, User $actor): OperationalTask
+    {
+        $inspection = $item->inspection;
+        $unitId = $inspection->inspectable_type === ScoutMeeting::class
+            ? ScoutMeeting::where('id', $inspection->inspectable_id)->value('unit_id')
+            : null;
+
+        $task = OperationalTask::create([
+            'source_type' => 'inspection_item',
+            'source_id' => $item->id,
+            'unit_id' => $unitId,
+            'title_ar' => 'معالجة بند جاهزية: '.$item->label_ar,
+            'description_ar' => $item->notes ?? 'تم رصد نقص/ملاحظة أثناء التفتيش الميداني (M38).',
+            'task_kind' => 'general',
+            'assignee_person_id' => $item->assigned_person_id ?? $actor->person?->id,
+            'due_at' => now()->addDay(),
+            'status' => 'awaiting_confirmation',
+        ]);
+
+        $item->update(['generated_task_id' => $task->id]);
+
+        return $task;
     }
 }

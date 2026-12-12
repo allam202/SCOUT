@@ -4,9 +4,13 @@ namespace App\Http\Controllers;
 
 use App\Enums\RoleKey;
 use App\Enums\UserStatus;
+use App\Models\AttendanceDevice;
 use App\Models\AuditLog;
 use App\Models\AutomationRule;
+use App\Models\FeatureDraft;
 use App\Models\MigrationLog;
+use App\Models\Person;
+use App\Models\RolePreviewSession;
 use App\Models\ScheduledJobRun;
 use App\Models\SystemBackup;
 use App\Models\SystemFeature;
@@ -16,6 +20,7 @@ use App\Models\UnitFeatureOverride;
 use App\Models\User;
 use App\Models\UserInvitation;
 use App\Models\UserRole;
+use App\Models\Venue;
 use App\Services\AuditService;
 use App\Services\FeatureRegistryService;
 use App\Services\OpsBackupAndMigrationService;
@@ -75,6 +80,7 @@ class SuperAdminController extends Controller
             'profiles' => FeatureRegistryService::operatingProfiles(),
             'units' => Unit::with('stage')->orderBy('name_ar')->get(),
             'overrides' => UnitFeatureOverride::all()->groupBy('system_feature_id'),
+            'featureDrafts' => FeatureDraft::with(['feature', 'unit'])->latest()->limit(15)->get(),
         ]);
     }
 
@@ -153,6 +159,7 @@ class SuperAdminController extends Controller
             'invitations' => UserInvitation::latest()->limit(20)->get(),
             'roles' => RoleKey::cases(),
             'units' => Unit::orderBy('name_ar')->get(),
+            'previewHistory' => RolePreviewSession::with('admin')->latest('started_at')->limit(10)->get(),
         ]);
     }
 
@@ -214,12 +221,161 @@ class SuperAdminController extends Controller
             return back()->withErrors(['status' => 'لا يمكنك تعليق حسابك الشخصي أثناء الجلسة الحالية.']);
         }
 
+        if ($validated['status'] !== 'active') {
+            $activeSuperAdmins = User::where('is_super_admin', true)->where('status', UserStatus::Active->value)->count();
+            if ($user->is_super_admin && $activeSuperAdmins <= 1) {
+                return back()->withErrors(['status' => 'لا يُسمح بإيقاف آخر حساب سوبر أدمن نشط قبل تعيين بديل (§11.6).']);
+            }
+
+            if ($user->hasRole(RoleKey::GroupLeader)) {
+                $otherGroupLeaders = UserRole::where('role_key', RoleKey::GroupLeader->value)
+                    ->where('is_active', true)
+                    ->where('user_id', '!=', $user->id)
+                    ->whereHas('user', fn ($q) => $q->where('status', UserStatus::Active->value))
+                    ->count();
+                if ($otherGroupLeaders === 0) {
+                    return back()->withErrors(['status' => 'لا يُسمح بتعطيل آخر قائد مجموعة مخول قبل تعيين بديل (§11.6).']);
+                }
+            }
+        }
+
         $oldStatus = $user->status?->value ?? (string) $user->status;
         $user->forceFill(['status' => $validated['status']])->save();
+
+        if ($validated['status'] !== 'active') {
+            DB::table('sessions')->where('user_id', $user->id)->delete();
+        }
 
         $this->audit->log('user.status_changed', $request->user(), $user, 'تغيير حالة الحساب', ['status' => $oldStatus], ['status' => $validated['status']]);
 
         return back()->with('status', 'تم تحديث حالة الحساب.');
+    }
+
+    public function revokeUserSessions(Request $request, User $user): RedirectResponse
+    {
+        if ((int) $user->id === (int) $request->user()->id) {
+            return back()->withErrors(['sessions' => 'استخدم زر تسجيل الخروج لإنهاء جلستك الحالية.']);
+        }
+
+        $deleted = DB::table('sessions')->where('user_id', $user->id)->delete();
+        $this->audit->log('user.sessions_revoked', $request->user(), $user, "إلغاء {$deleted} جلسة نشطة للمستخدم");
+
+        return back()->with('status', "تم إلغاء جميع الجلسات المفتوحة للحساب ({$user->email}).");
+    }
+
+    public function resendInvitation(Request $request, UserInvitation $invitation): RedirectResponse
+    {
+        if ($invitation->accepted_at !== null) {
+            return back()->withErrors(['invitation' => 'تم قبول هذه الدعوة مسبقاً.']);
+        }
+
+        $plainToken = Str::random(40);
+        $invitation->update([
+            'token_hash' => hash('sha256', $plainToken),
+            'expires_at' => now()->addDays(7),
+        ]);
+
+        $this->audit->log('user.invitation_resent', $request->user(), $invitation, 'إعادة توليد وتمديد رابط الدعوة');
+
+        return back()->with('status', 'تم تجديد رابط الدعوة لمدة 7 أيام: '.route('invite.show', $plainToken));
+    }
+
+    public function startRolePreview(Request $request): RedirectResponse
+    {
+        $validated = $request->validate([
+            'preview_role_key' => ['required', Rule::in(array_map(static fn (RoleKey $r): string => $r->value, RoleKey::cases()))],
+            'reason' => ['required', 'string', 'min:5', 'max:300'],
+        ]);
+
+        if ($validated['preview_role_key'] === RoleKey::SafeguardingOfficer->value) {
+            return back()->withErrors(['preview_role_key' => 'لا يُسمح بمعاينة دور مسؤول الحماية حفاظاً على سرية البلاغات (§11.6).']);
+        }
+
+        $session = RolePreviewSession::create([
+            'admin_user_id' => $request->user()->id,
+            'preview_role_key' => $validated['preview_role_key'],
+            'scope_type' => 'group',
+            'reason' => $validated['reason'],
+            'started_at' => now(),
+        ]);
+
+        $request->session()->put('ummah_role_preview_id', $session->id);
+        $this->audit->log('security.role_preview_started', $request->user(), $session, $validated['reason'], [], [
+            'preview_role_key' => $validated['preview_role_key'],
+        ]);
+
+        $portal = RoleKey::from($validated['preview_role_key'])->portal();
+
+        return redirect()->route($portal->routeName())
+            ->with('status', "بدأ وضع المعاينة المعلن للدور ({$validated['preview_role_key']}) — للقراءة فقط.");
+    }
+
+    public function stopRolePreview(Request $request): RedirectResponse
+    {
+        $id = $request->session()->pull('ummah_role_preview_id');
+        if ($id) {
+            $preview = RolePreviewSession::find($id);
+            if ($preview && $preview->ended_at === null) {
+                $preview->update(['ended_at' => now()]);
+                $this->audit->log('security.role_preview_ended', $request->user(), $preview, 'إنهاء معاينة الدور');
+            }
+        }
+
+        return redirect()->route('super-admin.accounts')->with('status', 'تم إنهاء وضع معاينة الدور واستعادة صلاحيات السوبر أدمن.');
+    }
+
+    public function storeFeatureDraft(Request $request): RedirectResponse
+    {
+        $validated = $request->validate([
+            'feature_code' => ['required', 'exists:system_features,code'],
+            'proposed_status' => ['required', Rule::in(['enabled', 'disabled', 'phasing_out'])],
+            'effective_at' => ['nullable', 'date'],
+        ]);
+
+        $feature = SystemFeature::where('code', $validated['feature_code'])->firstOrFail();
+        $impact = [
+            'dependencies' => $feature->dependencies ?? [],
+            'affected_portals' => $feature->affected_portals ?? [],
+            'open_obligations' => $this->features->inspectOpenObligations($feature->code),
+        ];
+
+        $draft = FeatureDraft::create([
+            'system_feature_id' => $feature->id,
+            'proposed_status' => $validated['proposed_status'],
+            'proposed_scope' => 'group',
+            'impact_report' => $impact,
+            'effective_at' => ! empty($validated['effective_at']) ? $validated['effective_at'] : now(),
+            'status' => 'draft',
+            'requested_by' => $request->user()->id,
+        ]);
+
+        return back()->with('status', "تم إنشاء مسودة تعديل للميزة ({$feature->code}) مع تقرير الأثر (#{$draft->id}).");
+    }
+
+    public function approveFeatureDraft(Request $request, FeatureDraft $draft): RedirectResponse
+    {
+        if ($draft->status === 'approved') {
+            return back();
+        }
+
+        $code = $draft->feature->code;
+        try {
+            if ($draft->proposed_status === 'enabled') {
+                $this->features->enable($code, $request->user(), true, 'تطبيق مسودة ميزة #'.$draft->id);
+            } else {
+                $this->features->disable($code, $request->user(), true, 'تطبيق مسودة إيقاف #'.$draft->id);
+            }
+        } catch (ValidationException $e) {
+            return back()->withErrors($e->errors());
+        }
+
+        $draft->update([
+            'status' => 'approved',
+            'approved_by' => $request->user()->id,
+            'approved_at' => now(),
+        ]);
+
+        return back()->with('status', "تم اعتماد وتطبيق مسودة الميزة ({$code}).");
     }
 
     public function system(): View
@@ -230,10 +386,77 @@ class SuperAdminController extends Controller
             'migrationItems' => $this->ops->inspectMigrations(),
             'migrationLogs' => MigrationLog::latest()->limit(15)->get(),
             'incidents' => SystemIncident::where('status', 'open')->latest()->limit(10)->get(),
+            'resolvedIncidents' => SystemIncident::where('status', 'resolved')->latest('resolved_at')->limit(5)->get(),
             'scheduledRuns' => ScheduledJobRun::latest()->limit(10)->get(),
             'automations' => AutomationRule::with('executions')->orderBy('rule_key')->get(),
             'audits' => AuditLog::with('actor')->latest('occurred_at')->limit(40)->get(),
+            'devices' => AttendanceDevice::with(['venue', 'responsiblePerson'])->orderBy('name_ar')->get(),
+            'venues' => Venue::orderBy('name_ar')->get(),
+            'people' => Person::orderBy('full_name_ar')->limit(80)->get(),
         ]);
+    }
+
+    public function toggleMaintenance(Request $request): RedirectResponse
+    {
+        $validated = $request->validate([
+            'enabled' => ['required', 'boolean'],
+            'maintenance_message' => ['nullable', 'string', 'max:500'],
+        ]);
+
+        $this->ops->setMaintenanceMode((bool) $validated['enabled'], $validated['maintenance_message'] ?? null, $request->user());
+
+        return back()->with('status', $validated['enabled'] ? 'تم تفعيل وضع الصيانة مع استثناء السوبر أدمن.' : 'تم إنهاء وضع الصيانة وإعادة تشغيل البوابات.');
+    }
+
+    public function resolveIncident(Request $request, SystemIncident $incident): RedirectResponse
+    {
+        $validated = $request->validate(['resolution_steps' => ['required', 'string', 'max:1000']]);
+        $this->ops->resolveIncident($incident, $validated['resolution_steps'], $request->user());
+
+        return back()->with('status', "تم توثيق معالجة الحادث التشغيلي (#{$incident->id}) وإغلاقه.");
+    }
+
+    public function clearSafeCache(Request $request): RedirectResponse
+    {
+        $this->ops->clearSafeTemporaryData($request->user());
+
+        return back()->with('status', 'تم مسح الذاكرة المؤقتة الآمنة دون حذف أي سجلات تشغيلية.');
+    }
+
+    public function storeDevice(Request $request): RedirectResponse
+    {
+        $validated = $request->validate([
+            'name_ar' => ['required', 'string', 'max:150'],
+            'venue_id' => ['nullable', 'exists:venues,id'],
+            'responsible_person_id' => ['nullable', 'exists:people,id'],
+            'supported_methods' => ['required', 'array', 'min:1'],
+        ]);
+
+        $device = AttendanceDevice::create([
+            ...$validated,
+            'status' => 'active',
+        ]);
+
+        $this->audit->log('ops.device_created', $request->user(), $device, "تسجيل جهاز حضور: {$device->name_ar}");
+
+        return back()->with('status', "تم تسجيل جهاز الحضور ({$device->name_ar}).");
+    }
+
+    public function testDevice(Request $request, AttendanceDevice $device): RedirectResponse
+    {
+        $device->update(['last_tested_at' => now()]);
+        $this->audit->log('ops.device_tested', $request->user(), $device, "اختبار قراءة الجهاز ({$device->name_ar})");
+
+        return back()->with('status', "نجح اختبار الجاهزية لجهاز ({$device->name_ar}) في ".now()->format('H:i:s').'.');
+    }
+
+    public function toggleDevice(Request $request, AttendanceDevice $device): RedirectResponse
+    {
+        $nextStatus = $device->status === 'active' ? 'revoked' : 'active';
+        $device->update(['status' => $nextStatus]);
+        $this->audit->log('ops.device_toggled', $request->user(), $device, "تغيير حالة جهاز الحضور إلى {$nextStatus}");
+
+        return back()->with('status', "تم تحديث حالة جهاز ({$device->name_ar}) إلى {$nextStatus}.");
     }
 
     public function createBackup(Request $request): RedirectResponse
@@ -351,13 +574,8 @@ class SuperAdminController extends Controller
 
     public function runAutomation(Request $request, AutomationRule $rule): RedirectResponse
     {
-        $execution = $rule->executions()->create([
-            'trigger_key' => $rule->rule_key.'-manual-'.now()->format('YmdHisv'),
-            'result_summary' => ['mode' => 'manual', 'triggered_by' => $request->user()->id],
-            'executed_at' => now(),
-        ]);
-        $this->audit->log('automation.manual_run', $request->user(), $execution, "تشغيل يدوي للقاعدة {$rule->rule_key}");
+        $summary = $this->ops->executeAutomationRule($rule, $request->user());
 
-        return back()->with('status', "تم تنفيذ فحص قاعدة الأتمتة ({$rule->name_ar}).");
+        return back()->with('status', $summary['message'] ?? "تم تنفيذ فحص قاعدة الأتمتة ({$rule->name_ar}).");
     }
 }

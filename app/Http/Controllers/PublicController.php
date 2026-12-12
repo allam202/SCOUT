@@ -3,6 +3,8 @@
 namespace App\Http\Controllers;
 
 use App\Models\AgeStage;
+use App\Models\Announcement;
+use App\Models\ArchiveItem;
 use App\Models\GeneralCertificate;
 use App\Models\JoinRequest;
 use App\Models\ScoutGroup;
@@ -32,10 +34,19 @@ class PublicController extends Controller
         $stages = AgeStage::query()->where('status', 'active')->orderBy('sort_order')->get();
         $activeUnitsCount = Unit::query()->where('status', 'active')->count();
 
+        $publicNews = $this->features->isEnabled('M35')
+            ? Announcement::where('target_portal', 'public')->latest('publish_at')->limit(4)->get()
+            : collect();
+        $publicGallery = $this->features->isEnabled('M33')
+            ? ArchiveItem::where('publish_status', 'public_published')->where('consent_verified', true)->latest()->limit(4)->get()
+            : collect();
+
         return view('public.home', [
             'group' => $group,
             'stages' => $stages,
             'activeUnitsCount' => $activeUnitsCount,
+            'publicNews' => $publicNews,
+            'publicGallery' => $publicGallery,
             'features' => $this->features,
         ]);
     }

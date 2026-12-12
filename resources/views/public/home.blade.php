@@ -39,6 +39,32 @@
             </div>
         </section>
 
+        @if(($publicNews ?? collect())->isNotEmpty() || ($publicGallery ?? collect())->isNotEmpty())
+            <section class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                @if(($publicNews ?? collect())->isNotEmpty())
+                    <div class="card space-y-3">
+                        <h2 class="text-lg font-bold">أخبار وإعلانات المجموعة المعتمدة</h2>
+                        @foreach($publicNews as $news)
+                            <div class="pcard text-xs space-y-1">
+                                <strong class="block">{{ $news->title_ar }}</strong>
+                                <p class="text-[var(--muted)]">{{ $news->body_ar }}</p>
+                            </div>
+                        @endforeach
+                    </div>
+                @endif
+                @if(($publicGallery ?? collect())->isNotEmpty())
+                    <div class="card space-y-3">
+                        <h2 class="text-lg font-bold">توثيق الأنشطة العامة (بتصريح نشر ساري)</h2>
+                        @foreach($publicGallery as $arch)
+                            <div class="pcard text-xs">
+                                <strong>{{ $arch->title_ar }}</strong> ({{ $arch->category }})
+                            </div>
+                        @endforeach
+                    </div>
+                @endif
+            </section>
+        @endif
+
         <x-glass.footer />
     </main>
 </x-layouts.public>

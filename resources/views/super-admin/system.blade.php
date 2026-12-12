@@ -248,16 +248,74 @@
             <section class="s12 card space-y-3 border-red-400/50">
                 <h2 class="text-lg font-bold text-red-700">تنبيهات وحوادث النظام المفتوحة</h2>
                 @foreach($incidents as $inc)
-                    <div class="pcard text-xs space-y-1">
+                    <div class="pcard text-xs space-y-2">
                         <strong class="text-sm text-red-700">{{ $inc->title_ar }}</strong>
                         <p>{{ $inc->details }}</p>
                         @if($inc->resolution_steps)
-                            <p class="text-[var(--muted)]"><strong>خطة المعالجة:</strong> {{ $inc->resolution_steps }}</p>
+                            <p class="text-[var(--muted)]"><strong>خطة المعالجة المقترحة:</strong> {{ $inc->resolution_steps }}</p>
                         @endif
+                        <form method="POST" action="{{ route('super-admin.incidents.resolve', $inc) }}" class="flex flex-wrap gap-2 pt-1">
+                            @csrf
+                            <input type="text" name="resolution_steps" placeholder="وثّق خطوات الحل المنفذة لإغلاق الحادث..." class="glass-input flex-1 !py-1.5" required>
+                            <button type="submit" class="btn accent sm">تسجيل الحل وإغلاق الحادث</button>
+                        </form>
                     </div>
                 @endforeach
             </section>
         @endif
+
+        {{-- Maintenance Mode & Attendance Hardware Devices (§11.4, §36) --}}
+        <section class="s6 card space-y-4">
+            <h2 class="text-lg font-bold">وضع الصيانة وتنظيف الذاكرة المؤقتة (§11.4)</h2>
+            <form method="POST" action="{{ route('super-admin.maintenance.toggle') }}" class="space-y-3 text-xs">
+                @csrf
+                <input type="hidden" name="enabled" value="{{ $backupConfig['maintenance_mode'] ? '0' : '1' }}">
+                <div class="field">
+                    <label class="block font-bold mb-1">رسالة الصيانة للمستخدمين</label>
+                    <textarea name="maintenance_message" rows="2" class="glass-input">{{ $backupConfig['maintenance_message'] }}</textarea>
+                </div>
+                <button type="submit" class="btn {{ $backupConfig['maintenance_mode'] ? 'accent' : 'danger' }} w-full">
+                    {{ $backupConfig['maintenance_mode'] ? 'إنهاء وضع الصيانة وتشغيل المنظومة' : 'تفعيل وضع الصيانة (مع استثناء السوبر أدمن)' }}
+                </button>
+            </form>
+            <form method="POST" action="{{ route('super-admin.cache.clear') }}">
+                @csrf
+                <button type="submit" class="btn glass w-full sm">تنظيف الملفات المؤقتة الآمنة (Views/Cache)</button>
+            </form>
+        </section>
+
+        <section class="s6 card space-y-4">
+            <h2 class="text-lg font-bold">أجهزة قراءة الحضور (QR / NFC Devices · §36)</h2>
+            <form method="POST" action="{{ route('super-admin.devices.store') }}" class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+                @csrf
+                <input type="text" name="name_ar" placeholder="اسم الجهاز (مثلاً: جهاز بوابة المقر NFC-01)" class="glass-input" required>
+                <select name="venue_id" class="glass-input">
+                    <option value="">المقر (اختياري)</option>
+                    @foreach($venues as $v)<option value="{{ $v->id }}">{{ $v->name_ar }}</option>@endforeach
+                </select>
+                <div class="sm:col-span-2 flex items-center gap-4">
+                    <label class="flex items-center gap-1"><input type="checkbox" name="supported_methods[]" value="qr" checked> QR</label>
+                    <label class="flex items-center gap-1"><input type="checkbox" name="supported_methods[]" value="nfc" checked> NFC</label>
+                    <button type="submit" class="btn dark sm ms-auto">إضافة جهاز</button>
+                </div>
+            </form>
+            <div class="space-y-2 max-h-52 overflow-y-auto text-xs">
+                @forelse($devices as $dev)
+                    <div class="pcard flex items-center justify-between gap-2">
+                        <div>
+                            <strong class="block">{{ $dev->name_ar }}</strong>
+                            <span class="text-[var(--muted)]">{{ $dev->venue?->name_ar ?? 'عام' }} · {{ implode(', ', $dev->supported_methods ?? []) }} · {{ $dev->last_tested_at ? 'آخر اختبار '.$dev->last_tested_at->format('m-d H:i') : 'لم يُختبر' }}</span>
+                        </div>
+                        <div class="flex gap-1">
+                            <form method="POST" action="{{ route('super-admin.devices.test', $dev) }}">@csrf<button class="btn glass sm">اختبار</button></form>
+                            <form method="POST" action="{{ route('super-admin.devices.toggle', $dev) }}">@csrf<button class="btn {{ $dev->status === 'active' ? 'danger' : 'accent' }} sm">{{ $dev->status === 'active' ? 'تعطيل' : 'تفعيل' }}</button></form>
+                        </div>
+                    </div>
+                @empty
+                    <p class="text-xs text-[var(--muted)]">لا توجد أجهزة مسجلة بعد.</p>
+                @endforelse
+            </div>
+        </section>
 
         <section class="s6 card space-y-3">
             <h2 class="text-lg font-bold">قواعد الأتمتة وشرط الإيقاف (§72)</h2>

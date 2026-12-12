@@ -122,5 +122,148 @@
                 </div>
             @endforeach
         </section>
+
+        {{-- Organizational Assignments (§6) --}}
+        <section class="s6 card space-y-3">
+            <h2 class="text-lg font-bold">التكليفات والمناصب التنظيمية (§6)</h2>
+            <form method="POST" action="{{ route('management.assignments.store') }}" class="space-y-2 text-xs">
+                @csrf
+                <div class="grid grid-cols-2 gap-2">
+                    <select name="person_id" class="glass-input" required>
+                        @foreach($people as $p)<option value="{{ $p->id }}">{{ $p->full_name_ar }}</option>@endforeach
+                    </select>
+                    <input type="text" name="title_ar" placeholder="المسمى الوظيفي للتكليف" class="glass-input" required>
+                </div>
+                <div class="grid grid-cols-3 gap-2">
+                    <select name="role_key" class="glass-input">
+                        @foreach($roles as $r)<option value="{{ $r->value }}">{{ $r->label() }}</option>@endforeach
+                    </select>
+                    <select name="scope_type" class="glass-input">
+                        <option value="unit">وحدة</option>
+                        <option value="group">المجموعة</option>
+                        <option value="stage">مرحلة</option>
+                        <option value="department">إدارة</option>
+                    </select>
+                    <select name="scope_id" class="glass-input">
+                        <option value="">عام</option>
+                        @foreach($units as $u)<option value="{{ $u->id }}">{{ $u->name_ar }}</option>@endforeach
+                    </select>
+                </div>
+                <div class="grid grid-cols-2 gap-2">
+                    <input type="date" name="starts_at" value="{{ now()->toDateString() }}" class="glass-input" required>
+                    <input type="date" name="ends_at" class="glass-input">
+                </div>
+                <button type="submit" class="btn accent w-full">اعتماد وتفعيل التكليف</button>
+            </form>
+
+            <div class="space-y-2 max-h-60 overflow-y-auto text-xs">
+                @foreach($assignments as $as)
+                    <div class="pcard flex justify-between items-center gap-2">
+                        <div>
+                            <strong class="block">{{ $as->person?->full_name_ar }} — {{ $as->title_ar }}</strong>
+                            <span class="text-[var(--muted)]">{{ $as->status->value }} · {{ $as->starts_at?->format('Y-m-d') }}</span>
+                        </div>
+                        @if($as->status->value === 'active')
+                            <form method="POST" action="{{ route('management.assignments.end', $as) }}" class="flex gap-1">
+                                @csrf
+                                <input type="hidden" name="reason" value="تسليم واستكمال الفترة">
+                                <button type="submit" class="btn danger sm">إنهاء وتسليم</button>
+                            </form>
+                        @endif
+                    </div>
+                @endforeach
+            </div>
+        </section>
+
+        {{-- Departments & Venues & Bookings (M39 · §5.1 · §51) --}}
+        <section class="s6 card space-y-3">
+            <h2 class="text-lg font-bold">الإدارات واللجان والمقرات (M39)</h2>
+            <form method="POST" action="{{ route('management.departments.store') }}" class="flex flex-wrap gap-2 text-xs">
+                @csrf
+                <input type="text" name="name_ar" placeholder="اسم الإدارة أو اللجنة" class="glass-input flex-1" required>
+                <select name="type" class="glass-input w-28">
+                    <option value="permanent">دائمة</option>
+                    <option value="seasonal">موسمية</option>
+                    <option value="camp_committee">لجنة معسكر</option>
+                </select>
+                <button type="submit" class="btn dark sm">إضافة إدارة</button>
+            </form>
+
+            <form method="POST" action="{{ route('management.venues.store') }}" class="flex flex-wrap gap-2 text-xs pt-2 border-t border-black/10">
+                @csrf
+                <input type="text" name="name_ar" placeholder="اسم مقر / قاعة / ملعب" class="glass-input flex-1" required>
+                <select name="type" class="glass-input w-28">
+                    <option value="hall">قاعة</option>
+                    <option value="field">ملعب</option>
+                    <option value="hq">مقر</option>
+                    <option value="campground">أرض معسكر</option>
+                </select>
+                <button type="submit" class="btn glass sm">إضافة مقر</button>
+            </form>
+
+            @if($features->isEnabled('M39'))
+                <form method="POST" action="{{ route('management.venues.book') }}" class="space-y-2 pt-2 border-t border-black/10 text-xs">
+                    @csrf
+                    <strong>حجز مقر بدون تعارض زمني (M39)</strong>
+                    <select name="venue_id" class="glass-input" required>
+                        @foreach($venues as $v)<option value="{{ $v->id }}">{{ $v->name_ar }}</option>@endforeach
+                    </select>
+                    <div class="grid grid-cols-2 gap-2">
+                        <input type="datetime-local" name="starts_at" class="glass-input" required>
+                        <input type="datetime-local" name="ends_at" class="glass-input" required>
+                    </div>
+                    <div class="flex gap-2">
+                        <input type="text" name="setup_notes" placeholder="غرض الحجز والتجهيز المطلوب" class="glass-input flex-1" required>
+                        <button type="submit" class="btn accent sm">حجز المقر</button>
+                    </div>
+                </form>
+
+                <div class="space-y-1 max-h-40 overflow-y-auto text-xs">
+                    @foreach($bookings as $bk)
+                        <div class="pcard flex justify-between items-center">
+                            <span>{{ $bk->venue?->name_ar }} · {{ $bk->starts_at?->format('m-d H:i') }} ({{ $bk->status }})</span>
+                            @if($bk->status === 'approved')
+                                <form method="POST" action="{{ route('management.venues.cancel', $bk) }}">
+                                    @csrf
+                                    <button type="submit" class="btn danger sm">إلغاء</button>
+                                </form>
+                            @endif
+                        </div>
+                    @endforeach
+                </div>
+            @endif
+        </section>
+
+        {{-- Unit Reorganization Drafts (§5.3) --}}
+        <section class="s12 card space-y-3">
+            <h2 class="text-lg font-bold">مسودات دمج أو تقسيم وإعادة تشكيل الوحدات (§5.3)</h2>
+            <form method="POST" action="{{ route('management.reorg.store') }}" class="grid grid-cols-1 sm:grid-cols-4 gap-2 text-xs">
+                @csrf
+                <select name="action_type" class="glass-input">
+                    <option value="rebalance">إعادة توازن السداسيات/الطلائع</option>
+                    <option value="split">تقسيم وحدة</option>
+                    <option value="merge">دمج وحدتين</option>
+                </select>
+                <select name="source_unit_id" class="glass-input">
+                    @foreach($units as $u)<option value="{{ $u->id }}">{{ $u->name_ar }}</option>@endforeach
+                </select>
+                <input type="text" name="target_name" placeholder="التوصيف المقترح بعد التشكيل" class="glass-input" required>
+                <div class="flex gap-2">
+                    <input type="date" name="effective_at" value="{{ now()->toDateString() }}" class="glass-input flex-1" required>
+                    <button type="submit" class="btn glass sm">حفظ كمسودة</button>
+                </div>
+            </form>
+            @foreach($reorgDrafts as $rd)
+                <div class="pcard flex justify-between items-center text-xs">
+                    <span>{{ $rd->action_type }} · {{ $rd->target_snapshot['source_unit_name'] ?? '' }} → {{ $rd->target_snapshot['target_name'] ?? '' }} ({{ $rd->status }})</span>
+                    @if($rd->status === 'draft')
+                        <form method="POST" action="{{ route('management.reorg.approve', $rd) }}">
+                            @csrf
+                            <button type="submit" class="btn dark sm">اعتماد التشكيل</button>
+                        </form>
+                    @endif
+                </div>
+            @endforeach
+        </section>
     </div>
 </x-layouts.glass>

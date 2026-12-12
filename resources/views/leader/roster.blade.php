@@ -32,7 +32,10 @@
                                     <td>{{ $ms->unit?->name_ar }} · {{ $ms->smallTeam?->name_ar ?? '—' }}</td>
                                     <td>
                                         @if($activeCard)
-                                            <span class="status on mono-id">{{ $activeCard->card_number }}</span>
+                                            <div class="space-y-1">
+                                                <span class="status on mono-id">{{ $activeCard->card_number }}</span>
+                                                <a href="{{ route('cards.print', $activeCard) }}" target="_blank" class="block text-[11px] underline">طباعة البطاقة</a>
+                                            </div>
                                         @else
                                             <span class="status away">بدون بطاقة نشطة</span>
                                         @endif
@@ -74,5 +77,79 @@
                 </table>
             </div>
         </section>
+
+        @if($features->isEnabled('M18'))
+            {{-- Batch Matrix Evaluation (§40) --}}
+            <section class="s6 card space-y-3 text-xs">
+                <h2 class="text-base font-bold">مصفوفة التقييم الجماعي للأفراد والمهارات (§40)</h2>
+                @if($skills->isNotEmpty() && $memberships->isNotEmpty())
+                    <form method="POST" action="{{ route('leader.evaluations.batch') }}" class="space-y-2">
+                        @csrf
+                        <select name="skill_id" class="glass-input" required>
+                            @foreach($skills as $sk)<option value="{{ $sk->id }}">{{ $sk->title_ar }}</option>@endforeach
+                        </select>
+                        <div class="grid grid-cols-2 gap-1 max-h-32 overflow-y-auto p-2 rounded-xl bg-white/50">
+                            @foreach($memberships as $ms)
+                                @if($ms->person)
+                                    <label class="flex items-center gap-1.5">
+                                        <input type="checkbox" name="person_ids[]" value="{{ $ms->person->id }}">
+                                        <span>{{ $ms->person->full_name_ar }}</span>
+                                    </label>
+                                @endif
+                            @endforeach
+                        </div>
+                        <div class="flex gap-2">
+                            <select name="result_status" class="glass-input flex-1">
+                                <option value="mastered">متقن (Mastered)</option>
+                                <option value="in_training">قيد التدريب</option>
+                                <option value="needs_practice">يحتاج ممارسة</option>
+                            </select>
+                            <button type="submit" class="btn accent sm">اعتماد للمختارين</button>
+                        </div>
+                    </form>
+                @endif
+
+                <hr class="border-black/10">
+                <strong class="block">طلبات التقييم الذاتي بانتظار المراجعة ({{ $draftSelfAssessments->count() }})</strong>
+                @forelse($draftSelfAssessments as $de)
+                    <div class="pcard space-y-1">
+                        <strong>{{ $de->person?->full_name_ar }} — {{ $de->skill?->title_ar }}</strong>
+                        <p class="text-[var(--muted)]">{{ $de->evidence_notes }}</p>
+                        <form method="POST" action="{{ route('leader.evaluations.approve-draft', $de) }}" class="flex gap-1">
+                            @csrf
+                            <select name="official_status" class="glass-input !py-1 flex-1">
+                                <option value="mastered">اعتماد كـ متقن</option>
+                                <option value="needs_practice">إبقاء كـ يحتاج ممارسة</option>
+                            </select>
+                            <button type="submit" class="btn dark sm">اعتماد النتيجة</button>
+                        </form>
+                    </div>
+                @empty
+                    <span class="text-[var(--muted)]">لا توجد مسودات تقييم ذاتي معلقة.</span>
+                @endforelse
+            </section>
+
+            {{-- Shared Skill Gaps + 1-click Therapeutic Remedy (§41) + Correction (§40) --}}
+            <section class="s6 card space-y-3 text-xs">
+                <h2 class="text-base font-bold">رصد الاحتياجات المشتركة والفقرات العلاجية (§41)</h2>
+                @forelse($skillGaps->take(6) as $gap)
+                    <div class="pcard flex justify-between items-center gap-2">
+                        <div>
+                            <strong class="block">{{ $gap['skill']->title_ar }}</strong>
+                            <span class="text-[var(--muted)]">{{ $gap['missing_count'] }} من أصل {{ $gap['total_members'] }} لم يتقنوها بعد</span>
+                        </div>
+                        @if($upcomingMeetings->isNotEmpty())
+                            <form method="POST" action="{{ route('leader.meetings.therapeutic', $upcomingMeetings->first()) }}">
+                                @csrf
+                                <input type="hidden" name="skill_id" value="{{ $gap['skill']->id }}">
+                                <button type="submit" class="btn glass sm">إنشاء فقرة علاجية</button>
+                            </form>
+                        @endif
+                    </div>
+                @empty
+                    <span class="text-[var(--muted)]">لا توجد فجوات مهارية مسجلة.</span>
+                @endforelse
+            </section>
+        @endif
     </div>
 </x-layouts.glass>

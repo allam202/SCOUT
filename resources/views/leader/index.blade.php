@@ -3,6 +3,8 @@
         ['label' => 'قمرة القيادة اليومية', 'href' => route('leader.index'), 'active' => true, 'icon' => '🧭'],
         ['label' => 'المهام والتكليفات', 'href' => route('leader.tasks'), 'active' => false, 'icon' => '✓', 'badge' => $tasks->filter(fn ($t) => ($t->status->value ?? $t->status) === 'awaiting_confirmation')->count()],
         ['label' => 'الأفراد والبطاقات', 'href' => route('leader.roster'), 'active' => false, 'icon' => '🪪'],
+        ['label' => 'بنك الأنشطة M13', 'href' => route('education.templates'), 'active' => false, 'icon' => '📚'],
+        ['label' => 'ملفي القيادي', 'href' => route('leader.profile'), 'active' => false, 'icon' => '🎖'],
     ];
 @endphp
 
@@ -50,7 +52,10 @@
                         <div class="field"><input type="datetime-local" name="starts_at" required></div>
                         <div class="field"><input type="datetime-local" name="ends_at" required></div>
                     </div>
-                    <div class="field"><input type="text" name="segment_title_ar" placeholder="اسم فقرة أولى اختيارية (مثلاً: مهارات الريادة)"></div>
+                    <div class="grid grid-cols-2 gap-2">
+                        <div class="field"><input type="text" name="segment_title_ar" placeholder="اسم فقرة أولى اختيارية"></div>
+                        <div class="field"><input type="number" name="weeks_count" value="1" min="1" max="12" title="تكرار السلسلة أسبوعياً"></div>
+                    </div>
                     <button type="submit" class="btn accent w-full">إنشاء الاجتماع وفتح لوحة التنفيذ</button>
                 </form>
             </section>
@@ -91,6 +96,28 @@
                                 <button type="submit" class="btn accent sm">قبول العذر</button>
                             </form>
                         </div>
+                    @endforeach
+                </div>
+            </section>
+        @endif
+
+        @if($openFollowups->isNotEmpty())
+            <section class="s12 card space-y-3">
+                <h2 class="text-lg font-bold">متابعات الغياب المتكرر (§39)</h2>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+                    @foreach($openFollowups as $fu)
+                        <form method="POST" action="{{ route('leader.followups.update', $fu) }}" class="pcard space-y-2">
+                            @csrf
+                            <div class="flex justify-between">
+                                <strong class="text-sm">{{ $fu->person?->full_name_ar }} ({{ $fu->consecutive_absences }} غيابات متتالية)</strong>
+                                <span class="status warn">{{ $fu->status }}</span>
+                            </div>
+                            <div class="flex gap-2">
+                                <input type="text" name="note" placeholder="سجل نتيجة التواصل مع الأسرة..." class="glass-input !py-1 flex-1" required>
+                                <button type="submit" class="btn glass sm">تدوين تواصل</button>
+                                <button type="submit" name="close" value="1" class="btn accent sm">إغلاق</button>
+                            </div>
+                        </form>
                     @endforeach
                 </div>
             </section>

@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Middleware\EnsureFeatureEnabled;
+use App\Http\Middleware\EnsureOperationalAccess;
 use App\Http\Middleware\EnsurePortalAccess;
 use App\Http\Middleware\EnsureSystemInitialized;
 use App\Http\Middleware\EnsureUserActive;
@@ -18,6 +19,7 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withMiddleware(function (Middleware $middleware): void {
         $middleware->web(append: [
             EnsureSystemInitialized::class,
+            EnsureOperationalAccess::class,
         ]);
 
         $middleware->alias([

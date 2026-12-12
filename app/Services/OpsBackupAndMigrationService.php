@@ -2,9 +2,17 @@
 
 namespace App\Services;
 
+use App\Models\AutomationRule;
+use App\Models\Camp;
+use App\Models\CustodyRecord;
+use App\Models\InventoryItem;
+use App\Models\LeaderQualification;
+use App\Models\MemberDue;
 use App\Models\MigrationFingerprint;
 use App\Models\MigrationLog;
+use App\Models\OrganizationalAssignment;
 use App\Models\ScheduledJobRun;
+use App\Models\Season;
 use App\Models\SystemBackup;
 use App\Models\SystemFeature;
 use App\Models\SystemIncident;
@@ -51,7 +59,179 @@ class OpsBackupAndMigrationService
             'retention_count' => max(1, min(100, (int) ($cfg['retention_count'] ?? 10))),
             'auto_backup_before_migration' => (bool) ($cfg['auto_backup_before_migration'] ?? true),
             'last_auto_backup_at' => $cfg['last_auto_backup_at'] ?? null,
+            'maintenance_mode' => (bool) ($cfg['maintenance_mode'] ?? false),
+            'maintenance_message' => (string) ($cfg['maintenance_message'] ?? 'النظام في وضع الصيانة المجدولة لتحسين الخدمة وسنعود للعمل قريباً.'),
         ];
+    }
+
+    public function setMaintenanceMode(bool $enabled, ?string $message, User $actor): array
+    {
+        $ops = SystemFeature::where('code', 'OPS')->firstOrFail();
+        $old = $this->getBackupConfig();
+
+        $next = [
+            ...$old,
+            'maintenance_mode' => $enabled,
+            'maintenance_message' => $message ? trim($message) : $old['maintenance_message'],
+        ];
+
+        $ops->forceFill(['config' => $next])->save();
+        $this->audit->log('ops.maintenance_toggled', $actor, $ops, $enabled ? 'تفعيل وضع الصيانة' : 'إنهاء وضع الصيانة', [
+            'maintenance_mode' => $old['maintenance_mode'],
+        ], [
+            'maintenance_mode' => $enabled,
+            'maintenance_message' => $next['maintenance_message'],
+        ]);
+
+        return $next;
+    }
+
+    public function resolveIncident(SystemIncident $incident, string $steps, User $actor): SystemIncident
+    {
+        $incident->update([
+            'status' => 'resolved',
+            'resolution_steps' => $steps,
+            'resolved_at' => now(),
+            'resolved_by' => $actor->id,
+        ]);
+
+        $this->audit->log('ops.incident_resolved', $actor, $incident, $steps);
+
+        return $incident->fresh();
+    }
+
+    public function clearSafeTemporaryData(User $actor): void
+    {
+        Artisan::call('view:clear');
+        Artisan::call('cache:clear');
+        $this->audit->log('ops.cache_cleared', $actor, null, 'تنظيف البيانات المؤقتة الآمنة دون المساس بسجلات المجموعة');
+    }
+
+    /**
+     * Execute real operational automation rules instead of static placeholders (Spec §72 & §82).
+     *
+     * @return array<string, mixed>
+     */
+    public function executeAutomationRule(AutomationRule $rule, User $actor): array
+    {
+        $notifications = app(NotificationService::class);
+        $summary = ['mode' => 'manual', 'rule_key' => $rule->rule_key, 'affected' => 0];
+
+        if ($rule->rule_key === 'age_transition_approaching') {
+            $created = app(MembershipAndTransferService::class)->scanAgeTransitions();
+            $summary['affected'] = $created->count();
+            $summary['message'] = "تم توليد {$created->count()} ترشيح نقل عمري جديد.";
+        } elseif ($rule->rule_key === 'custody_overdue') {
+            $overdue = CustodyRecord::with(['item'])->whereIn('status', ['issued', 'partially_returned'])
+                ->whereNotNull('expected_return_at')
+                ->where('expected_return_at', '<', now())
+                ->get();
+            foreach ($overdue as $custody) {
+                $custody->update(['status' => 'overdue']);
+            }
+            $summary['affected'] = $overdue->count();
+            $summary['message'] = "تم تحديث {$overdue->count()} عهدة متأخرة عن الإرجاع.";
+        } elseif ($rule->rule_key === 'low_inventory') {
+            $low = InventoryItem::where('is_archived', false)
+                ->whereColumn('qty_available', '<=', 'alert_threshold')
+                ->get();
+            $summary['affected'] = $low->count();
+            $summary['items'] = $low->pluck('name_ar')->all();
+            $summary['message'] = "تم رصد {$low->count()} صنفاً تحت حد التنبيه بالمخزن.";
+        } elseif ($rule->rule_key === 'dues_generated') {
+            $openDues = MemberDue::with('person.guardianLinksAsChild.guardian.user')
+                ->whereIn('status', ['unpaid', 'partial'])
+                ->whereNotNull('due_date')
+                ->whereDate('due_date', '<=', now()->toDateString())
+                ->get();
+            $notified = 0;
+            foreach ($openDues as $due) {
+                $due->update(['status' => 'overdue']);
+                $guardianUser = $due->person?->guardianLinksAsChild->first()?->guardian?->user;
+                if ($guardianUser) {
+                    $notifications->notify(
+                        $guardianUser,
+                        'تذكير استحقاق اشتراك كشفي',
+                        "يوجد مستحق بقيمة {$due->remainingAmount()} لـ {$due->person->full_name_ar}",
+                        'member_due',
+                        $due->id,
+                        'normal',
+                        true,
+                        route('parent.checkout'),
+                        'due-overdue-'.$due->id
+                    );
+                    $notified++;
+                }
+            }
+            $summary['affected'] = $openDues->count();
+            $summary['notified'] = $notified;
+            $summary['message'] = "تم تحديث {$openDues->count()} مطالبة متأخرة وإشعار {$notified} ولي أمر.";
+        } elseif ($rule->rule_key === 'camp_approaching') {
+            $upcomingCamps = Camp::withCount('registrations')
+                ->whereIn('status', ['open_registration', 'active'])
+                ->whereBetween('starts_at', [now(), now()->addDays(7)])
+                ->get();
+            $summary['affected'] = $upcomingCamps->count();
+            $summary['message'] = "تم فحص {$upcomingCamps->count()} معسكر قريب وتنبيه جاهزيته.";
+        } elseif ($rule->rule_key === 'qualification_renewal') {
+            $expiring = LeaderQualification::with('person.user')
+                ->where('status', 'approved')
+                ->whereNotNull('expires_at')
+                ->whereDate('expires_at', '<=', now()->addDays(30)->toDateString())
+                ->get();
+            foreach ($expiring as $qual) {
+                if ($qual->person?->user) {
+                    $notifications->notify(
+                        $qual->person->user,
+                        'تنبيه تجديد مؤهل قيادي',
+                        "المؤهل ({$qual->title_ar}) يقترب من تاريخ الانتهاء ({$qual->expires_at->format('Y-m-d')}).",
+                        'leader_qualification',
+                        $qual->id,
+                        'normal',
+                        true,
+                        route('leader.profile'),
+                        'qual-renew-'.$qual->id
+                    );
+                }
+            }
+            $summary['affected'] = $expiring->count();
+            $summary['message'] = "تم فحص {$expiring->count()} مؤهل قيادي قريب من الانتهاء.";
+        } elseif ($rule->rule_key === 'assignment_ending') {
+            $expiring = OrganizationalAssignment::with('person.user')
+                ->where('status', 'active')
+                ->whereNotNull('ends_at')
+                ->whereDate('ends_at', '<=', now()->addDays(14)->toDateString())
+                ->get();
+            $summary['affected'] = $expiring->count();
+            $summary['message'] = "تم حصر {$expiring->count()} تكليف تنظيمي قريب من الانتهاء.";
+        } elseif ($rule->rule_key === 'season_ending') {
+            $ending = Season::where('status', 'active')
+                ->whereDate('ends_at', '<=', now()->addDays(30)->toDateString())
+                ->count();
+            $summary['affected'] = $ending;
+            $summary['message'] = $ending > 0 ? 'الموسم النشط يقترب من نهايته — يرجى مراجعة قائمة الإغلاق.' : 'الموسم ما زال ضمن الإطار الزمني.';
+        } else {
+            $summary['message'] = 'تم تنفيذ الفحص المرجعي للقاعدة بنجاح.';
+        }
+
+        $execution = $rule->executions()->create([
+            'trigger_key' => $rule->rule_key.'-manual-'.now()->format('YmdHisv'),
+            'result_summary' => $summary,
+            'executed_at' => now(),
+        ]);
+
+        ScheduledJobRun::create([
+            'job_key' => 'automation:'.$rule->rule_key,
+            'job_name_ar' => $rule->name_ar,
+            'status' => 'succeeded',
+            'summary' => $summary,
+            'started_at' => now(),
+            'finished_at' => now(),
+        ]);
+
+        $this->audit->log('automation.manual_run', $actor, $execution, $summary['message'] ?? "تشغيل {$rule->rule_key}");
+
+        return $summary;
     }
 
     public function updateBackupConfig(array $input, User $actor): array

@@ -94,7 +94,19 @@
 
             @if($features->isEnabled('M35'))
                 <section class="s12 card space-y-3">
-                    <h2 class="text-lg font-bold">التواصل الرسمي مع القادة</h2>
+                    <h2 class="text-lg font-bold">الإعلانات والتواصل الرسمي مع القادة</h2>
+                    @foreach(($announcements ?? collect()) as $ann)
+                        <form method="POST" action="{{ route('announcements.read', $ann) }}" class="pcard flex flex-wrap justify-between items-center gap-2 text-xs">
+                            @csrf
+                            <div>
+                                <strong class="block">{{ $ann->title_ar }}</strong>
+                                <span class="text-[var(--muted)]">{{ $ann->body_ar }}</span>
+                            </div>
+                            @if($ann->requires_read_receipt)
+                                <button type="submit" class="btn glass sm">تأكيد القراءة</button>
+                            @endif
+                        </form>
+                    @endforeach
                     <form method="POST" action="{{ route('parent.threads.store') }}" class="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
                         @csrf
                         <input type="hidden" name="child_person_id" value="{{ $selectedChild->id }}">
@@ -102,6 +114,14 @@
                         <input type="text" name="body" placeholder="نص الاستفسار أو الملاحظة..." class="glass-input" required>
                         <button type="submit" class="btn dark">إرسال للقيادة</button>
                     </form>
+                    @foreach($threads as $th)
+                        <div class="pcard text-xs space-y-1">
+                            <strong>{{ $th->subject }} ({{ $th->status }})</strong>
+                            @foreach($th->messages as $msg)
+                                <div class="text-[var(--muted)]">{{ $msg->sender?->name }}: {{ $msg->body }}</div>
+                            @endforeach
+                        </div>
+                    @endforeach
                 </section>
             @endif
         @endif

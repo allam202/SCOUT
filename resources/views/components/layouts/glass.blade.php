@@ -141,6 +141,26 @@
                 </div>
             </div>
 
+            @if(!empty($activeRolePreview))
+                <div class="card mb-4 border-amber-500/50 bg-amber-50/80 flex flex-wrap items-center justify-between gap-3" role="status">
+                    <div class="text-xs">
+                        <strong class="text-amber-900 block">وضع معاينة الدور المعلن (للقراءة فقط · §11.6): {{ $activeRolePreview->preview_role_key }}</strong>
+                        <span class="text-amber-800">السبب: {{ $activeRolePreview->reason }} — أي إجراءات تعديل أو حفظ محجوبة أثناء المعاينة.</span>
+                    </div>
+                    <form method="POST" action="{{ route('super-admin.role-preview.stop') }}">
+                        @csrf
+                        <button type="submit" class="btn dark sm">إنهاء المعاينة والعودة للسوبر أدمن</button>
+                    </form>
+                </div>
+            @endif
+
+            @if(!empty($maintenanceModeActive) && ($authUser?->is_super_admin ?? false))
+                <div class="card mb-4 border-red-400/50 bg-red-50/75 flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <strong class="text-red-800">تنبيه: وضع الصيانة العام مفعّل الآن لجميع المستخدمين باستثناء السوبر أدمن.</strong>
+                    <a href="{{ route('super-admin.system') }}" class="btn glass sm">إدارة الصيانة</a>
+                </div>
+            @endif
+
             @if($errors->any())
                 <div class="card mb-4 border-red-400/50 bg-red-50/75" role="alert">
                     <strong class="block text-sm text-red-700 mb-1">يرجى مراجعة المدخلات:</strong>

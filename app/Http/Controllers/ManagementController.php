@@ -5,27 +5,39 @@ namespace App\Http\Controllers;
 use App\Enums\RoleKey;
 use App\Models\ActivityTemplate;
 use App\Models\AgeStage;
+use App\Models\Announcement;
 use App\Models\ArchiveItem;
+use App\Models\Badge;
+use App\Models\Budget;
 use App\Models\Camp;
 use App\Models\CampRegistration;
+use App\Models\CashAdvance;
+use App\Models\Ceremony;
+use App\Models\CommunicationThread;
 use App\Models\Competition;
 use App\Models\Council;
 use App\Models\Curriculum;
 use App\Models\CustodyRecord;
 use App\Models\Department;
+use App\Models\Donation;
 use App\Models\EducationalAspect;
 use App\Models\EducationalPlan;
+use App\Models\EquipmentMaintenance;
 use App\Models\FeeDefinition;
 use App\Models\FinancialTransaction;
 use App\Models\GeneralCertificate;
 use App\Models\ImportBatch;
+use App\Models\IncidentReport;
 use App\Models\InventoryItem;
 use App\Models\JoinRequest;
+use App\Models\LeaderQualification;
 use App\Models\LibraryItem;
 use App\Models\MemberDue;
+use App\Models\OrganizationalAssignment;
 use App\Models\PaymentSubmission;
 use App\Models\Person;
 use App\Models\PromotionNomination;
+use App\Models\PurchaseRequest;
 use App\Models\RiskAssessment;
 use App\Models\SafeguardingReport;
 use App\Models\ScoutGroup;
@@ -34,10 +46,14 @@ use App\Models\Season;
 use App\Models\ServiceProject;
 use App\Models\Skill;
 use App\Models\SmallTeam;
+use App\Models\TrainingCourse;
 use App\Models\TransferProposal;
 use App\Models\Treasury;
+use App\Models\UniformRequest;
 use App\Models\Unit;
+use App\Models\UnitReorgDraft;
 use App\Models\Venue;
+use App\Models\VenueBooking;
 use App\Models\Warehouse;
 use App\Services\AuditService;
 use App\Services\AuthorizationScopeService;
@@ -135,9 +151,14 @@ class ManagementController extends Controller
             'units' => Unit::with(['stage', 'venue'])->orderBy('name_ar')->get(),
             'teams' => SmallTeam::with('unit')->orderBy('name_ar')->get(),
             'venues' => Venue::orderBy('name_ar')->get(),
-            'departments' => Department::orderBy('name_ar')->get(),
+            'bookings' => VenueBooking::with('venue')->latest()->limit(20)->get(),
+            'departments' => Department::with('head')->orderBy('name_ar')->get(),
+            'assignments' => OrganizationalAssignment::with(['person', 'deputy'])->latest()->limit(30)->get(),
+            'reorgDrafts' => UnitReorgDraft::latest()->limit(10)->get(),
             'seasons' => Season::orderByDesc('starts_at')->get(),
-            'people' => Person::orderBy('full_name_ar')->limit(100)->get(),
+            'people' => Person::orderBy('full_name_ar')->limit(120)->get(),
+            'roles' => RoleKey::cases(),
+            'features' => $this->features,
         ]);
     }
 
@@ -270,9 +291,12 @@ class ManagementController extends Controller
     {
         return view('management.education', [
             'aspects' => EducationalAspect::orderBy('sort_order')->get(),
-            'curricula' => Curriculum::with(['stage', 'levels'])->latest()->get(),
+            'curricula' => Curriculum::with(['stage', 'levels', 'skills'])->latest()->get(),
             'skills' => Skill::with(['aspect', 'curriculum'])->latest()->limit(60)->get(),
-            'plans' => EducationalPlan::with(['season', 'unit', 'objectives'])->latest()->get(),
+            'badges' => Badge::with('stage')->latest()->get(),
+            'ceremonies' => Ceremony::with(['season', 'unit'])->latest()->get(),
+            'inventoryItems' => InventoryItem::where('item_type', 'badge')->orderBy('name_ar')->get(),
+            'plans' => EducationalPlan::with(['season', 'unit', 'objectives', 'items'])->latest()->get(),
             'templates' => ActivityTemplate::with('primaryAspect')->latest()->limit(30)->get(),
             'nominations' => PromotionNomination::with('person')->latest()->get(),
             'certificates' => GeneralCertificate::with('person')->latest()->limit(30)->get(),
@@ -344,21 +368,35 @@ class ManagementController extends Controller
         return view('management.operations', [
             'treasuries' => Treasury::where('is_active', true)->get(),
             'fees' => FeeDefinition::with(['season', 'stage'])->where('is_active', true)->get(),
+            'openDues' => MemberDue::with(['person', 'feeDefinition'])->whereIn('status', ['unpaid', 'partial', 'overdue'])->limit(30)->get(),
             'transactions' => FinancialTransaction::with('treasury')->latest()->limit(30)->get(),
+            'budgets' => Budget::with('lines')->latest()->get(),
+            'donations' => Donation::latest()->limit(15)->get(),
+            'purchases' => PurchaseRequest::latest()->limit(15)->get(),
+            'advances' => CashAdvance::with('custodian')->latest()->limit(15)->get(),
             'paymentSubmissions' => PaymentSubmission::with('guardian')->latest()->limit(20)->get(),
             'inventoryItems' => InventoryItem::with('warehouse')->orderBy('name_ar')->get(),
             'warehouses' => Warehouse::orderBy('name_ar')->get(),
             'custodies' => CustodyRecord::with('item')->latest()->limit(20)->get(),
+            'maintenances' => EquipmentMaintenance::with('item')->latest()->limit(15)->get(),
+            'uniforms' => UniformRequest::with(['person', 'item'])->latest()->limit(20)->get(),
             'camps' => Camp::with('season')->latest()->get(),
-            'competitions' => Competition::latest()->get(),
-            'projects' => ServiceProject::latest()->get(),
-            'councils' => Council::with('meetings')->get(),
+            'competitions' => Competition::with(['scores.team', 'objections.team'])->latest()->get(),
+            'projects' => ServiceProject::with('participations.person')->latest()->get(),
+            'councils' => Council::with('meetings.decisions')->get(),
+            'qualifications' => LeaderQualification::with('person')->latest()->limit(20)->get(),
+            'courses' => TrainingCourse::with('enrollments.person')->latest()->get(),
             'risks' => RiskAssessment::latest()->limit(15)->get(),
+            'incidents' => IncidentReport::latest()->limit(15)->get(),
             'libraryItems' => LibraryItem::latest()->limit(15)->get(),
             'archiveItems' => ArchiveItem::latest()->limit(15)->get(),
+            'announcements' => Announcement::latest()->limit(15)->get(),
+            'threads' => CommunicationThread::with('messages.sender')->latest()->limit(15)->get(),
             'importBatches' => ImportBatch::latest()->limit(10)->get(),
             'seasons' => Season::orderByDesc('starts_at')->get(),
             'units' => Unit::where('status', 'active')->orderBy('name_ar')->get(),
+            'teams' => SmallTeam::orderBy('name_ar')->get(),
+            'people' => Person::orderBy('full_name_ar')->limit(120)->get(),
             'features' => $this->features,
         ]);
     }

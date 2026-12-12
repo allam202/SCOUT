@@ -26,6 +26,12 @@
                     <button type="submit" class="btn dark">إغلاق جلسة الحضور وتثبيت الغياب</button>
                 </form>
             @endif
+            @if(! in_array($meeting->status->value, ['closed', 'cancelled'], true))
+                <form method="POST" action="{{ route('leader.meetings.close', $meeting) }}">
+                    @csrf
+                    <button type="submit" class="btn glass">إغلاق الاجتماع وإصدار التقرير (§35)</button>
+                </form>
+            @endif
         </div>
     </div>
 
@@ -80,19 +86,40 @@
 
                 <div class="glass-table-wrap">
                     <table class="glass-table text-xs">
-                        <thead><tr><th>العضو</th><th>الحالة</th><th>الوسيلة</th><th>وقت الدخول</th></tr></thead>
+                        <thead><tr><th>العضو</th><th>الحالة</th><th>الوسيلة / الدخول</th><th>تصحيح مسبب (§38)</th></tr></thead>
                         <tbody>
                             @foreach($session->records as $rec)
                                 <tr>
                                     <td><strong>{{ $rec->person?->full_name_ar }}</strong></td>
                                     <td><span class="status {{ in_array($rec->status->value, ['present_on_time', 'absent_excused', 'exempt'], true) ? 'on' : ($rec->status->value === 'late' ? 'warn' : 'late') }}">{{ $rec->status->label() }}</span></td>
-                                    <td>{{ $rec->check_in_method ?? '—' }}</td>
-                                    <td class="tabular">{{ $rec->checked_in_at?->format('H:i') ?? '—' }}</td>
+                                    <td class="tabular">{{ $rec->check_in_method ?? '—' }} · {{ $rec->checked_in_at?->format('H:i') ?? '—' }}</td>
+                                    <td>
+                                        <form method="POST" action="{{ route('leader.attendance.correct', $rec) }}" class="flex gap-1">
+                                            @csrf
+                                            <select name="status" class="glass-input !py-1 w-28">
+                                                <option value="present_on_time">حاضر</option>
+                                                <option value="late">متأخر</option>
+                                                <option value="absent_excused">غائب بعذر</option>
+                                                <option value="absent_unexcused">غائب بدون عذر</option>
+                                                <option value="left_early">غادر مبكراً</option>
+                                            </select>
+                                            <input type="text" name="reason" placeholder="السبب" class="glass-input !py-1 w-24" required>
+                                            <button type="submit" class="btn glass sm">تصحيح</button>
+                                        </form>
+                                    </td>
                                 </tr>
                             @endforeach
                         </tbody>
                     </table>
                 </div>
+
+                @if($session->status === 'open')
+                    <form method="POST" action="{{ route('leader.attendance.sync-offline', $session) }}" class="pt-2 border-t border-black/10 flex gap-2 text-xs">
+                        @csrf
+                        <input type="text" name="scans_json" placeholder='مزامنة دون اتصال JSON: [{"method":"manual","person_id":1}]' class="glass-input flex-1">
+                        <button type="submit" class="btn dark sm">مزامنة الحضور دون اتصال</button>
+                    </form>
+                @endif
             </section>
 
             <section class="s5 card space-y-4">
@@ -161,7 +188,30 @@
                     <select name="status" class="glass-input w-28"><option value="passed">سليم</option><option value="needs_fix">ملاحظة</option><option value="failed">مرفوض</option></select>
                     <button type="submit" class="btn glass sm">تسجيل</button>
                 </form>
+                @foreach($inspections as $ins)
+                    @foreach($ins->items->whereIn('status', ['needs_fix', 'failed'])->whereNull('generated_task_id') as $it)
+                        <form method="POST" action="{{ route('leader.inspection-items.to-task', $it) }}" class="pcard flex justify-between items-center text-xs">
+                            @csrf
+                            <span class="text-red-700">{{ $it->label_ar }} ({{ $it->status }})</span>
+                            <button type="submit" class="btn danger sm">تحويل لمهمة معالجة</button>
+                        </form>
+                    @endforeach
+                @endforeach
             @endif
+
+            <hr class="border-black/10">
+            <form method="POST" action="{{ route('leader.meetings.segments.store', $meeting) }}" class="flex gap-2 text-xs">
+                @csrf
+                <input type="text" name="title_ar" placeholder="إضافة فقرة جديدة للبرنامج..." class="glass-input flex-1" required>
+                <input type="number" name="planned_duration_minutes" value="30" class="glass-input w-16" required>
+                <button type="submit" class="btn glass sm">إضافة فقرة</button>
+            </form>
+            <form method="POST" action="{{ route('leader.meetings.external.store', $meeting) }}" class="flex gap-2 text-xs">
+                @csrf
+                <input type="text" name="name_ar" placeholder="ضيف / مدرب خارجي..." class="glass-input flex-1" required>
+                <select name="role_label" class="glass-input w-28"><option value="external_trainer">مدرب خارجي</option><option value="guest">ضيف</option></select>
+                <button type="submit" class="btn glass sm">تسجيل ضيف</button>
+            </form>
         </section>
 
         <section class="s6 card space-y-3">

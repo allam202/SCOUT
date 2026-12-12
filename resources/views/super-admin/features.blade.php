@@ -29,6 +29,59 @@
             </div>
         </section>
 
+        <section class="s12 card space-y-3">
+            <h2 class="text-base font-bold">مسودات تغيير الميزات ومعاينة الأثر قبل السريان (§11.5)</h2>
+            <form method="POST" action="{{ route('super-admin.features.drafts.store') }}" class="grid grid-cols-1 md:grid-cols-12 gap-2 text-xs items-end">
+                @csrf
+                <div class="md:col-span-4 field">
+                    <label class="block font-bold mb-1">الميزة</label>
+                    <select name="feature_code" class="glass-input">
+                        @foreach($featuresList->where('is_core', false) as $feat)
+                            <option value="{{ $feat->code }}">{{ $feat->code }} — {{ $feat->name_ar }}</option>
+                        @endforeach
+                    </select>
+                </div>
+                <div class="md:col-span-3 field">
+                    <label class="block font-bold mb-1">الحالة المقترحة</label>
+                    <select name="proposed_status" class="glass-input">
+                        <option value="enabled">تفعيل (enabled)</option>
+                        <option value="phasing_out">إيقاف تدريجي (phasing_out)</option>
+                        <option value="disabled">إيقاف (disabled)</option>
+                    </select>
+                </div>
+                <div class="md:col-span-3 field">
+                    <label class="block font-bold mb-1">تاريخ السريان المخطط</label>
+                    <input type="datetime-local" name="effective_at" class="glass-input">
+                </div>
+                <div class="md:col-span-2">
+                    <button type="submit" class="btn dark w-full">إنشاء مسودة أثر</button>
+                </div>
+            </form>
+
+            @if($featureDrafts->isNotEmpty())
+                <div class="space-y-2 text-xs">
+                    @foreach($featureDrafts as $dr)
+                        <div class="pcard flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                                <strong class="mono-id">{{ $dr->feature?->code }} → {{ $dr->proposed_status }}</strong>
+                                <span class="text-[var(--muted)] block">
+                                    الأثر المتوقع: التزامات مفتوحة {{ json_encode($dr->impact_report['open_obligations'] ?? [], JSON_UNESCAPED_UNICODE) }}
+                                </span>
+                            </div>
+                            @if($dr->status === 'draft')
+                                <form method="POST" action="{{ route('super-admin.features.drafts.approve', $dr) }}">
+                                    @csrf
+                                    <button type="submit" class="btn accent sm">اعتماد وتنفيذ المسودة</button>
+                                </form>
+                            @else
+                                <span class="status on">معتمدة</span>
+                            @endif
+                        </div>
+                    @endforeach
+                </div>
+            @endif
+        </section>
+
         <section class="s12 card">
             <div class="glass-table-wrap">
                 <table class="glass-table text-xs">

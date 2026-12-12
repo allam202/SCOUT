@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Enums\AssignmentStatus;
 use App\Enums\CardStatus;
 use App\Enums\MembershipStatus;
 use App\Models\GuardianLink;
@@ -12,6 +13,7 @@ use App\Models\ScoutCard;
 use App\Models\ScoutGroup;
 use App\Models\ScoutMembership;
 use App\Models\Season;
+use App\Models\SmallTeam;
 use App\Models\TransferProposal;
 use App\Models\UniformRequest;
 use App\Models\Unit;
@@ -442,5 +444,175 @@ class MembershipAndTransferService
         }
 
         return $due->count();
+    }
+
+    public function createPersonDirectly(array $data, User $actor, ?Unit $unit = null, ?SmallTeam $team = null, string $membershipType = 'scout'): Person
+    {
+        return DB::transaction(function () use ($data, $actor, $unit, $team, $membershipType): Person {
+            $birthDate = ! empty($data['birth_date']) ? Carbon::parse($data['birth_date']) : null;
+            $person = Person::create([
+                'membership_number' => $this->generateMembershipNumber(),
+                'full_name_ar' => trim((string) $data['full_name_ar']),
+                'first_name_ar' => explode(' ', trim((string) $data['full_name_ar']))[0],
+                'gender' => $data['gender'] ?? 'unspecified',
+                'birth_date' => $birthDate?->toDateString(),
+                'birth_date_complete' => $birthDate !== null,
+                'phone' => $data['phone'] ?? null,
+                'email' => $data['email'] ?? null,
+                'address' => $data['address'] ?? null,
+                'preferred_language' => 'ar',
+            ]);
+
+            $season = ScoutGroup::first()?->activeSeason();
+
+            ScoutMembership::create([
+                'person_id' => $person->id,
+                'season_id' => $season?->id,
+                'age_stage_id' => $unit?->age_stage_id,
+                'unit_id' => $unit?->id,
+                'small_team_id' => $team?->id,
+                'membership_type' => $membershipType,
+                'status' => MembershipStatus::Active,
+                'joined_at' => now()->toDateString(),
+                'effective_from' => now()->toDateString(),
+                'is_current' => true,
+                'reason' => 'تسجيل إداري مباشر (§18)',
+                'approved_by' => $actor->id,
+            ]);
+
+            if ($unit && $this->features->isEnabled('M04', $unit->id)) {
+                $this->issueCard($person, $actor);
+            }
+
+            $this->audit->log('person.created_directly', $actor, $person, "إدخال إداري مباشر للعضو ({$person->membership_number})");
+
+            return $person;
+        });
+    }
+
+    public function rejectJoinRequest(JoinRequest $request, User $actor, string $reason, bool $needsInfo = false): JoinRequest
+    {
+        $request->update([
+            'status' => $needsInfo ? 'needs_info' : 'rejected',
+            'rejection_reason' => $reason,
+            'reviewed_by' => $actor->id,
+        ]);
+
+        $this->audit->log($needsInfo ? 'join_request.needs_info' : 'join_request.rejected', $actor, $request, $reason);
+
+        return $request->fresh();
+    }
+
+    public function deferTransfer(TransferProposal $proposal, User $actor, Carbon $deferredUntil, string $reason): TransferProposal
+    {
+        $proposal->update([
+            'status' => 'deferred',
+            'deferred_until' => $deferredUntil->toDateString(),
+            'reason' => $reason,
+            'approved_by' => $actor->id,
+        ]);
+
+        $this->audit->log('transfer.deferred', $actor, $proposal, $reason, [], ['deferred_until' => $deferredUntil->toDateString()]);
+
+        return $proposal->fresh();
+    }
+
+    public function rejectTransfer(TransferProposal $proposal, User $actor, string $reason): TransferProposal
+    {
+        $proposal->update([
+            'status' => 'rejected',
+            'reason' => $reason,
+            'approved_by' => $actor->id,
+        ]);
+
+        $this->audit->log('transfer.rejected', $actor, $proposal, $reason);
+
+        return $proposal->fresh();
+    }
+
+    public function assignSmallTeam(Person $person, ?SmallTeam $team, User $actor, string $reason): ScoutMembership
+    {
+        $current = $person->currentMembership;
+        if (! $current) {
+            throw ValidationException::withMessages(['membership' => 'لا توجد عضوية حالية فعّالة لهذا الفرد لتوزيعه على فريق صغير.']);
+        }
+
+        $oldTeamId = $current->small_team_id;
+        $current->update([
+            'small_team_id' => $team?->id,
+            'unit_id' => $team?->unit_id ?? $current->unit_id,
+            'reason' => $reason,
+        ]);
+
+        $this->audit->log('membership.team_assigned', $actor, $current, $reason, ['small_team_id' => $oldTeamId], ['small_team_id' => $team?->id]);
+
+        return $current->fresh();
+    }
+
+    public function createAndActivateAssignment(array $data, User $actor): OrganizationalAssignment
+    {
+        return DB::transaction(function () use ($data, $actor): OrganizationalAssignment {
+            $startsAt = Carbon::parse($data['starts_at']);
+            $status = $startsAt->isFuture() ? AssignmentStatus::ApprovedFuture : AssignmentStatus::Active;
+
+            $assignment = OrganizationalAssignment::create([
+                'person_id' => $data['person_id'],
+                'season_id' => $data['season_id'] ?? null,
+                'title_ar' => $data['title_ar'],
+                'role_key' => $data['role_key'],
+                'scope_type' => $data['scope_type'] ?? 'unit',
+                'scope_id' => $data['scope_id'] ?? null,
+                'deputy_person_id' => $data['deputy_person_id'] ?? null,
+                'starts_at' => $startsAt->toDateString(),
+                'ends_at' => ! empty($data['ends_at']) ? Carbon::parse($data['ends_at'])->toDateString() : null,
+                'status' => $status,
+                'reason' => $data['reason'] ?? 'تكليف تنظيمي معتمد',
+                'approved_by' => $actor->id,
+                'approved_at' => now(),
+                'handover_tasks' => $data['handover_tasks'] ?? [],
+            ]);
+
+            $person = Person::find($data['person_id']);
+            if ($person?->user_id && $status === AssignmentStatus::Active) {
+                UserRole::firstOrCreate([
+                    'user_id' => $person->user_id,
+                    'role_key' => $data['role_key'],
+                    'scope_type' => $data['scope_type'] ?? 'unit',
+                    'scope_id' => $data['scope_id'] ?? null,
+                ], [
+                    'starts_at' => $startsAt,
+                    'ends_at' => ! empty($data['ends_at']) ? Carbon::parse($data['ends_at']) : null,
+                    'is_active' => true,
+                    'granted_by' => $actor->id,
+                ]);
+            }
+
+            $this->audit->log('assignment.activated', $actor, $assignment, $assignment->reason);
+
+            return $assignment;
+        });
+    }
+
+    public function endAssignment(OrganizationalAssignment $assignment, User $actor, string $reason): OrganizationalAssignment
+    {
+        return DB::transaction(function () use ($assignment, $actor, $reason): OrganizationalAssignment {
+            $assignment->update([
+                'status' => AssignmentStatus::Ended,
+                'ends_at' => now()->toDateString(),
+                'reason' => $reason,
+            ]);
+
+            if ($assignment->person?->user_id) {
+                UserRole::where('user_id', $assignment->person->user_id)
+                    ->where('role_key', $assignment->role_key->value)
+                    ->where('scope_type', $assignment->scope_type->value)
+                    ->when($assignment->scope_id !== null, fn ($q) => $q->where('scope_id', $assignment->scope_id))
+                    ->update(['is_active' => false, 'ends_at' => now()]);
+            }
+
+            $this->audit->log('assignment.ended', $actor, $assignment, $reason);
+
+            return $assignment->fresh();
+        });
     }
 }

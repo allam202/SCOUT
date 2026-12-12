@@ -4,23 +4,36 @@ namespace App\Http\Controllers;
 
 use App\Enums\RoleKey;
 use App\Models\ActivityTemplate;
+use App\Models\Announcement;
 use App\Models\ArchiveItem;
+use App\Models\AttendanceDevice;
 use App\Models\AttendanceSession;
 use App\Models\Camp;
+use App\Models\CommunicationThread;
+use App\Models\Competition;
 use App\Models\Council;
 use App\Models\CourseEnrollment;
 use App\Models\CustodyRecord;
 use App\Models\EducationalPlan;
+use App\Models\EquipmentMaintenance;
 use App\Models\FinancialTransaction;
+use App\Models\IncidentReport;
+use App\Models\InventoryAudit;
 use App\Models\InventoryItem;
 use App\Models\JoinRequest;
+use App\Models\LeaderQualification;
 use App\Models\LibraryItem;
 use App\Models\PaymentSubmission;
 use App\Models\Person;
 use App\Models\PromotionNomination;
 use App\Models\RiskAssessment;
 use App\Models\SafeguardingReport;
+use App\Models\Season;
+use App\Models\ServiceProject;
+use App\Models\SmallTeam;
 use App\Models\TrainingCourse;
+use App\Models\Treasury;
+use App\Models\UniformRequest;
 use App\Services\AttendanceAndSafetyService;
 use App\Services\AuthorizationScopeService;
 use App\Services\FeatureRegistryService;
@@ -73,33 +86,47 @@ class WorkspaceController extends Controller
                 'councils' => Council::with('meetings')->get(),
             ],
             'financial' => [
+                'treasuries' => Treasury::where('is_active', true)->get(),
                 'transactions' => FinancialTransaction::with('treasury')->latest()->limit(25)->get(),
                 'submissions' => PaymentSubmission::with('guardian')->latest()->limit(20)->get(),
             ],
             'quartermaster' => [
                 'items' => InventoryItem::orderBy('name_ar')->get(),
                 'custodies' => CustodyRecord::with('item')->latest()->limit(25)->get(),
+                'maintenances' => EquipmentMaintenance::with('item')->latest()->limit(15)->get(),
+                'audits' => InventoryAudit::latest()->limit(10)->get(),
+                'uniforms' => UniformRequest::with(['person', 'item'])->latest()->limit(15)->get(),
             ],
             'safeguarding' => [
                 'reports' => SafeguardingReport::all()->filter(fn (SafeguardingReport $r): bool => $this->authz->canViewSafeguardingReport($user, $r)),
                 'risks' => RiskAssessment::latest()->limit(15)->get(),
+                'incidents' => IncidentReport::latest()->limit(15)->get(),
             ],
             'training' => [
                 'courses' => TrainingCourse::latest()->get(),
                 'enrollments' => CourseEnrollment::with(['person', 'course'])->latest()->limit(25)->get(),
+                'qualifications' => LeaderQualification::with('person')->latest()->limit(25)->get(),
             ],
             'media' => [
                 'libraryItems' => LibraryItem::latest()->limit(20)->get(),
                 'archiveItems' => ArchiveItem::latest()->limit(20)->get(),
+                'announcements' => Announcement::latest()->limit(15)->get(),
+                'threads' => CommunicationThread::with('messages.sender')->latest()->limit(15)->get(),
             ],
             'camp_leader' => [
                 'camps' => Camp::with('registrations.person')->latest()->get(),
+                'seasons' => Season::orderByDesc('starts_at')->get(),
             ],
             'attendance' => [
                 'sessions' => AttendanceSession::with(['meeting.unit', 'records.person'])->latest()->limit(20)->get(),
+                'devices' => AttendanceDevice::with('venue')->get(),
             ],
             'council' => [
                 'councils' => Council::with(['meetings.decisions'])->get(),
+                'competitions' => Competition::with('scores.team')->latest()->limit(10)->get(),
+                'projects' => ServiceProject::latest()->limit(10)->get(),
+                'seasons' => Season::orderByDesc('starts_at')->get(),
+                'teams' => SmallTeam::orderBy('name_ar')->get(),
             ],
         };
 
