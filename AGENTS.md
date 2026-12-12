@@ -146,3 +146,11 @@ This project has domain-specific skills available in `**/skills/**`. You MUST ac
 - Run `vendor/bin/pest` to call the test runner directly. It accepts the same file path and `--filter=testName` arguments.
 
 </laravel-boost-guidelines>
+
+## GitHub Release, Versioning & Tagging Rules
+
+Whenever committing and pushing new changes/releases to GitHub:
+1. **Update `README.md`**: Add a dated Changelog entry (`### \`vX.Y.Z\``) documenting every new feature, modified module, route count updates if applicable, and verified test counts before committing.
+2. **Detailed Commit Message**: Include the semantic version number (`vX.Y.Z`) in the commit subject and provide a comprehensive multi-bullet commit body explaining all architectural, backend, frontend, and test changes.
+3. **Create & Push Release Git Tag**: Always create an annotated Git tag matching the exact version number (`git tag -a vX.Y.Z -m "..."`) and push both the branch commits and tags (`git push origin main; git push origin vX.Y.Z`).
+
