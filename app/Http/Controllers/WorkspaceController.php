@@ -67,9 +67,9 @@ class WorkspaceController extends Controller
             default => abort(404),
         };
 
-        $isAuthorized = $workspace === 'safeguarding'
+        $isAuthorized = $user->is_super_admin || ($workspace === 'safeguarding'
             ? $user->hasRole(RoleKey::SafeguardingOfficer)
-            : ($user->is_super_admin || $user->hasAnyRole($allowedRoles));
+            : $user->hasAnyRole($allowedRoles));
 
         if (! $isAuthorized) {
             abort(403, 'ليست لديك صلاحية الدخول إلى مساحة العمل التخصصية هذه.');

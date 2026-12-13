@@ -44,6 +44,14 @@ class ParentPortalController extends Controller
 
         $children = $childrenLinks->pluck('child')->filter()->values();
 
+        if ($user->is_super_admin && $children->isEmpty()) {
+            $children = Person::whereHas('currentMembership')
+                ->with(['currentMembership.unit.stage', 'currentMembership.smallTeam', 'healthRecord'])
+                ->orderBy('full_name_ar')
+                ->limit(30)
+                ->get();
+        }
+
         $selectedChildId = $request->query('child');
         $selectedChild = $selectedChildId
             ? Person::findOrFail((int) $selectedChildId)
@@ -193,12 +201,18 @@ class ParentPortalController extends Controller
             ? $guardian->verifiedGuardianLinks()->pluck('child_person_id')
             : collect();
 
-        $dues = MemberDue::with(['person', 'feeDefinition'])
-            ->whereIn('person_id', $childIds)
-            ->whereIn('status', ['unpaid', 'partial', 'overdue'])
-            ->get();
+        $duesQuery = MemberDue::with(['person', 'feeDefinition'])
+            ->whereIn('status', ['unpaid', 'partial', 'overdue']);
 
-        $submissions = PaymentSubmission::where('guardian_person_id', $guardian?->id)->latest()->limit(15)->get();
+        if (! ($request->user()->is_super_admin && $childIds->isEmpty())) {
+            $duesQuery->whereIn('person_id', $childIds);
+        }
+
+        $dues = $duesQuery->limit(50)->get();
+
+        $submissions = $request->user()->is_super_admin && ! $guardian
+            ? PaymentSubmission::latest()->limit(15)->get()
+            : PaymentSubmission::where('guardian_person_id', $guardian?->id)->latest()->limit(15)->get();
 
         return view('parent.checkout', [
             'guardian' => $guardian ?? new Person(['full_name_ar' => $request->user()->name, 'membership_number' => 'GUARDIAN']),

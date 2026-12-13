@@ -33,7 +33,7 @@ class PortalController extends Controller
 
     public function markNotificationRead(Request $request, PortalNotification $notification): RedirectResponse
     {
-        if ((int) $notification->user_id !== (int) $request->user()->id) {
+        if (! $request->user()->is_super_admin && (int) $notification->user_id !== (int) $request->user()->id) {
             abort(403);
         }
 

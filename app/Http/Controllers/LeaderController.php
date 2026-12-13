@@ -438,11 +438,15 @@ class LeaderController extends Controller
         $personId = $request->user()->person?->id;
 
         $tasks = OperationalTask::with(['assignee', 'unit', 'preparation'])
-            ->where(function ($q) use ($personId, $unitIds): void {
+            ->where(function ($q) use ($personId, $unitIds, $request): void {
                 if ($personId) {
                     $q->where('assignee_person_id', $personId);
                 }
-                $q->orWhereIn('unit_id', $unitIds);
+                if ($request->user()->is_super_admin) {
+                    $q->orWhereNull('unit_id')->orWhereIn('unit_id', $unitIds);
+                } else {
+                    $q->orWhereIn('unit_id', $unitIds);
+                }
             })
             ->latest()
             ->get();

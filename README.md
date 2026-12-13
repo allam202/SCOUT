@@ -295,6 +295,15 @@ npm run build
 
 ## سجل الإصدارات والتحديثات (Changelog / Release History)
 
+### `v1.8.0` — منح المدير الفائق (`Super Admin`) وصولاً شاملاً لكافة البوابات والمساحات والبيانات (2026-12-13)
+- **تعميم صلاحيات المدير الفائق ([User.php](app/Models/User.php) و[AuthorizationScopeService.php](app/Services/AuthorizationScopeService.php))**:
+  - جعل `User::hasRole()` و`User::hasAnyRole()` تمنح صلاحية جميع الأدوار لحساب `is_super_admin = true`، وإرجاع جميع البوابات الخمس (`PortalType::cases()`) في `User::availablePortals()` لتظهر مباشرة في مبدّل البوابات الجانبي ومركز `/portal`.
+  - فتح `canAccessPortal()` و`canViewChildAsGuardian()` و`canViewSafeguardingReport()` أمام المدير الفائق للوصول المباشر لجميع البوابات والمساحات والتقارير والملفات دون عوائق `403`، مع الإبقاء على وضع معاينة الدور (`RolePreviewSession`) للقراءة فقط وتقييد بلاغات الحماية أثناء المعاينة المعلنة.
+- **فتح المساحات الـ 10 ومعاينة بوابتي ولي الأمر والكشاف ([WorkspaceController.php](app/Http/Controllers/WorkspaceController.php)، [ParentPortalController.php](app/Http/Controllers/ParentPortalController.php)، [MemberPortalController.php](app/Http/Controllers/MemberPortalController.php)، [PortalController.php](app/Http/Controllers/PortalController.php)، [LeaderController.php](app/Http/Controllers/LeaderController.php))**:
+  - فتح مساحة العمل التخصصية العاشرة (`/workspace/safeguarding`) أمام المدير الفائق مع بقائها مقفولة أمام الأدوار غير المخوّلة (`group_leader`).
+  - عرض بيانات الكشافة والالتزامات المالية تلقائياً للمدير الفائق في `/parent` و`/parent/checkout` عند عدم ارتباطه بأبناء شخصيين، وفتح مهام القادة وإشعارات البوابة وتقارير البطاقات للمدير الفائق.
+- **التحقق والاختبارات**: إضافة اختبار شمولية وصول المدير الفائق في [PortalsAuthorizationAndSecurityTest.php](tests/Feature/PortalsAuthorizationAndSecurityTest.php)، واجتياز كامل اختبارات المنصة (`30` اختباراً / `386` تحققاً) عبر Pest 4.
+
 ### `v1.7.0` — توضيح حالة وآلية قواعد الأتمتة وشرط الإيقاف (§72) وتفعيلها وتعطيلها فردياً وجماعياً (2026-12-13)
 - **تطوير محرك قواعد الأتمتة ([OpsBackupAndMigrationService.php](app/Services/OpsBackupAndMigrationService.php) و[SuperAdminController.php](app/Http/Controllers/SuperAdminController.php))**:
   - إضافة مسارَي `POST /super-admin/automations/{rule}/toggle` (`super-admin.automations.toggle`) و`POST /super-admin/automations/bulk` (`super-admin.automations.bulk`) مع تسجيل `AuditLog` (`automation.toggled` و`automation.bulk_updated`).

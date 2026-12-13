@@ -112,6 +112,10 @@ class AuthorizationScopeService
             return false;
         }
 
+        if ($user->is_super_admin) {
+            return true;
+        }
+
         $guardian = $user->person;
         if (! $guardian) {
             return false;
@@ -126,6 +130,10 @@ class AuthorizationScopeService
     {
         if (! $user->isAccountActive() || session()->has('ummah_role_preview_id')) {
             return false;
+        }
+
+        if ($user->is_super_admin) {
+            return true;
         }
 
         $personId = $user->person?->id;
@@ -182,7 +190,7 @@ class AuthorizationScopeService
             }
         }
 
-        if ($user->is_super_admin && $portal === PortalType::SuperAdmin) {
+        if ($user->is_super_admin) {
             return true;
         }
 

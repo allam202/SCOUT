@@ -99,11 +99,11 @@ class User extends Authenticatable
 
     public function hasRole(RoleKey|string $roleKey, ?string $scopeType = null, ?int $scopeId = null): bool
     {
-        $key = $roleKey instanceof RoleKey ? $roleKey->value : $roleKey;
-
-        if ($this->is_super_admin && $key === RoleKey::SuperAdmin->value) {
+        if ($this->is_super_admin) {
             return true;
         }
+
+        $key = $roleKey instanceof RoleKey ? $roleKey->value : $roleKey;
 
         $query = $this->activeRoles()->where('role_key', $key);
 
@@ -120,14 +120,14 @@ class User extends Authenticatable
 
     public function hasAnyRole(array $roleKeys): bool
     {
+        if ($this->is_super_admin) {
+            return true;
+        }
+
         $keys = array_map(
             static fn (RoleKey|string $r): string => $r instanceof RoleKey ? $r->value : $r,
             $roleKeys
         );
-
-        if ($this->is_super_admin && in_array(RoleKey::SuperAdmin->value, $keys, true)) {
-            return true;
-        }
 
         return $this->activeRoles()->whereIn('role_key', $keys)->exists();
     }
@@ -137,6 +137,10 @@ class User extends Authenticatable
      */
     public function availablePortals(): array
     {
+        if ($this->is_super_admin) {
+            return PortalType::cases();
+        }
+
         $portals = [];
         $activeRoles = $this->activeRoles()->pluck('role_key')->all();
 

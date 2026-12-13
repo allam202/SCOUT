@@ -1,5 +1,6 @@
 <?php
 
+use App\Enums\PortalType;
 use App\Enums\RoleKey;
 use App\Enums\UserStatus;
 use App\Models\AgeStage;
@@ -188,4 +189,85 @@ test('safeguarding report is strictly isolated to safeguarding officer and repor
     expect($authz->canViewSafeguardingReport($subjectUser, $report))->toBeFalse();
     expect($authz->canViewSafeguardingReport($officerUser, $report))->toBeTrue();
     expect($authz->canViewSafeguardingReport($reporter, $report))->toBeTrue();
+});
+
+test('super admin has unrestricted access to all 5 portals, all 10 workspaces, all roles, and all safeguarding and unit scopes', function (): void {
+    $init = bootInitializedSystem('full_suite');
+    $admin = $init['super_admin'];
+    $group = $init['group'];
+    $stage = AgeStage::firstOrFail();
+
+    $unit = Unit::create([
+        'scout_group_id' => $group->id,
+        'age_stage_id' => $stage->id,
+        'name_ar' => 'فرقة الأشبال السوبر',
+        'code' => 'U-SUP',
+        'status' => 'active',
+    ]);
+
+    $scout = Person::create([
+        'membership_number' => 'UMH-SUP-01',
+        'full_name_ar' => 'زيد السوبر',
+        'first_name_ar' => 'زيد',
+        'gender' => 'male',
+    ]);
+    ScoutMembership::create([
+        'person_id' => $scout->id,
+        'season_id' => Season::firstOrFail()->id,
+        'age_stage_id' => $stage->id,
+        'unit_id' => $unit->id,
+        'effective_from' => now()->toDateString(),
+        'is_current' => true,
+        'status' => 'active',
+    ]);
+
+    $meeting = ScoutMeeting::create([
+        'season_id' => Season::firstOrFail()->id,
+        'unit_id' => $unit->id,
+        'title_ar' => 'اجتماع المعاينة الشاملة',
+        'starts_at' => now()->addHour(),
+        'ends_at' => now()->addHours(3),
+        'status' => 'scheduled',
+    ]);
+
+    $report = app(AttendanceAndSafetyService::class)->submitSafeguardingReport(
+        $init['group_leader'],
+        'بلاغ متابعة للمدير الفائق',
+        'تفاصيل سرية يجب أن يراها المدير الفائق',
+        null,
+        'high'
+    );
+
+    // Super Admin has all roles & all 5 portals in switcher
+    expect($admin->availablePortals())->toHaveCount(5);
+    expect($admin->hasRole(RoleKey::UnitLeader))->toBeTrue();
+    expect($admin->hasRole(RoleKey::SafeguardingOfficer))->toBeTrue();
+    expect($admin->hasAnyRole([RoleKey::FinancialOfficer, RoleKey::Parent]))->toBeTrue();
+
+    $authz = app(AuthorizationScopeService::class);
+    foreach (PortalType::cases() as $portal) {
+        expect($authz->canAccessPortal($admin, $portal))->toBeTrue();
+    }
+    expect($authz->authorizedUnitIds($admin)->contains($unit->id))->toBeTrue();
+    expect($authz->canViewSafeguardingReport($admin, $report))->toBeTrue();
+
+    // Portal switcher appears in UI shell and all 5 portals + child inspection open cleanly without 403
+    $this->actingAs($admin)->get(route('portal.home'))->assertOk()->assertSee('بوابة القادة والوحدة')->assertSee('مساحة الحماية والسلامة');
+    $this->actingAs($admin)->get(route('super-admin.index'))->assertOk()->assertSee('تبديل البوابة');
+    $this->actingAs($admin)->get(route('management.index'))->assertOk();
+    $this->actingAs($admin)->get(route('leader.index'))->assertOk();
+    $this->actingAs($admin)->get(route('leader.meetings.live', $meeting))->assertOk();
+    $this->actingAs($admin)->get(route('parent.index'))->assertOk()->assertSee('زيد السوبر');
+    $this->actingAs($admin)->get(route('parent.checkout'))->assertOk();
+    $this->actingAs($admin)->get(route('member.index'))->assertOk();
+
+    // All 10 specialist workspaces open for Super Admin including Safeguarding
+    foreach (['educational', 'administrative', 'financial', 'quartermaster', 'safeguarding', 'training', 'media', 'camp_leader', 'attendance', 'council'] as $ws) {
+        $this->actingAs($admin)->get(route('workspace.show', $ws))->assertOk();
+    }
+
+    $this->actingAs($admin)
+        ->get(route('workspace.show', 'safeguarding'))
+        ->assertOk()
+        ->assertSee('بلاغ متابعة للمدير الفائق');
 });

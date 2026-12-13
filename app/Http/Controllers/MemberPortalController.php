@@ -189,7 +189,7 @@ class MemberPortalController extends Controller
     public function reportLostCard(Request $request, ScoutCard $card): RedirectResponse
     {
         $person = $request->user()->person;
-        if (! $person || (int) $card->person_id !== (int) $person->id) {
+        if (! $request->user()->is_super_admin && (! $person || (int) $card->person_id !== (int) $person->id)) {
             abort(403, 'لا تملك صلاحية تعديل هذه البطاقة.');
         }
 
