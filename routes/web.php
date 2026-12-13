@@ -34,6 +34,13 @@ Route::get('/verify-certificate', [PublicController::class, 'verifyCertificate']
 Route::get('/login', [AuthController::class, 'showLogin'])->name('login');
 Route::post('/login', [AuthController::class, 'login'])->name('login.attempt');
 Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
+Route::get('/forgot-password', [AuthController::class, 'showForgotPassword'])->name('password.request');
+Route::post('/forgot-password/send-otp', [AuthController::class, 'sendForgotPasswordOtp'])->name('password.otp.send');
+Route::post('/forgot-password/reset', [AuthController::class, 'resetPasswordWithOtp'])->name('password.otp.reset');
+Route::get('/login/otp', [AuthController::class, 'showOtpLogin'])->name('login.otp.show');
+Route::post('/login/otp/send', [AuthController::class, 'sendLoginOtp'])->name('login.otp.send');
+Route::post('/login/otp/verify', [AuthController::class, 'verifyLoginOtp'])->name('login.otp.verify');
+Route::post('/webhooks/whatscrm', [AuthController::class, 'whatscrmWebhook'])->name('webhooks.whatscrm');
 Route::get('/invite/{token}', [AuthController::class, 'showInvite'])->name('invite.show');
 Route::post('/invite/{token}', [AuthController::class, 'acceptInvite'])->name('invite.accept');
 
@@ -118,6 +125,10 @@ Route::prefix('super-admin')
         Route::post('/automations/bulk', [SuperAdminController::class, 'bulkAutomations'])->name('automations.bulk');
         Route::post('/automations/{rule}/toggle', [SuperAdminController::class, 'toggleAutomation'])->name('automations.toggle');
         Route::post('/automations/{rule}/run', [SuperAdminController::class, 'runAutomation'])->name('automations.run');
+        Route::get('/whatsapp', [SuperAdminController::class, 'whatsapp'])->name('whatsapp');
+        Route::post('/whatsapp', [SuperAdminController::class, 'updateWhatsappSettings'])->name('whatsapp.update');
+        Route::post('/whatsapp/test-connection', [SuperAdminController::class, 'testWhatsappConnection'])->name('whatsapp.test-connection');
+        Route::post('/whatsapp/test-send', [SuperAdminController::class, 'sendWhatsappTest'])->name('whatsapp.test-send');
     });
 
 // Group Management Portal

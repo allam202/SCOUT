@@ -4,6 +4,7 @@
         ['label' => 'سجل الميزات M01–M41', 'href' => route('super-admin.features'), 'active' => false, 'icon' => '⚙'],
         ['label' => 'الحسابات والصلاحيات', 'href' => route('super-admin.accounts'), 'active' => false, 'icon' => '👤'],
         ['label' => 'النظام والنسخ والأتمتة', 'href' => route('super-admin.system'), 'active' => false, 'icon' => '🛡'],
+        ['label' => 'إعدادات وقوالب واتساب', 'href' => route('super-admin.whatsapp'), 'active' => false, 'icon' => '💬'],
     ];
 @endphp
 
@@ -16,6 +17,7 @@
         <div class="page-actions">
             <a href="{{ route('super-admin.features') }}" class="btn accent">إدارة الميزات M01–M41</a>
             <a href="{{ route('super-admin.accounts') }}" class="btn dark">الدعوات والصلاحيات</a>
+            <a href="{{ route('super-admin.whatsapp') }}" class="btn glass">💬 واتساب WhatsCRM</a>
         </div>
     </div>
 

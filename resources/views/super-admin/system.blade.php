@@ -4,6 +4,7 @@
         ['label' => 'سجل الميزات M01–M41', 'href' => route('super-admin.features'), 'active' => false, 'icon' => '⚙'],
         ['label' => 'الحسابات والصلاحيات', 'href' => route('super-admin.accounts'), 'active' => false, 'icon' => '👤'],
         ['label' => 'النسخ والترحيلات والأتمتة', 'href' => route('super-admin.system'), 'active' => true, 'icon' => '🛡'],
+        ['label' => 'إعدادات وقوالب واتساب', 'href' => route('super-admin.whatsapp'), 'active' => false, 'icon' => '💬'],
     ];
 
     $pendingCount = $migrationItems->where('status', 'pending')->count();

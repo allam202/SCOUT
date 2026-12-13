@@ -267,8 +267,8 @@ npm run build
 │   │   ├── Controllers/             # متحكمات التهيئة، البوابات الـ 5، والمساحات الـ 10 والتنظيم والتربية والميدان
 │   │   └── Middleware/              # بوابة التهيئة، الصيانة ومعاينة الدور، نشاط الحساب، الميزات، البوابات
 │   ├── Models/                      # نماذج Eloquent لجميع الجداول والعلاقات
-│   └── Services/                    # 12 خدمة مجالية متماسكة تشمل محرك QR Code والنسخ الاحتياطي
-├── database/migrations/             # 7 ترحيلات شاملة متوافقة مع MySQL و SQLite
+│   └── Services/                    # 14 خدمة مجالية تشمل WhatsCRM API وQR Code والنسخ الاحتياطي
+├── database/migrations/             # 8 ترحيلات شاملة متوافقة مع MySQL و SQLite
 ├── public/assets/ui/                # خلفيات وخطوط وأيقونات حزم Liquid Glass
 ├── resources/
 │   ├── css/
@@ -278,7 +278,7 @@ npm run build
 │   │   ├── ummah-glass.js           # تفاعلات القوائم و⌘K والماسح الحي والاختيار الجماعي للميزات والأتمتة
 │   │   └── lamp-login-v5.js         # فيزياء سلسلة السحب (Verlet) وطيات المصباح والصوت والغبار
 │   └── views/                       # قوالب Blade ومكونات Glass لجميع البوابات وصفحات الطباعة والمعسكرات
-├── routes/web.php                   # مسارات المنظومة (إجمالي 246 مساراً مسجلاً في التطبيق)
+├── routes/web.php                   # مسارات المنظومة (إجمالي 257 مساراً مسجلاً في التطبيق)
 └── tests/Feature/                   # حزم اختبارات القبول والأمان الشاملة (Pest)
 ```
 
@@ -294,6 +294,20 @@ npm run build
 ---
 
 ## سجل الإصدارات والتحديثات (Changelog / Release History)
+
+### `v1.9.0` — منظومة إشعارات SWATLAP WhatsCRM وقوالب الرسائل وOTP واستعادة كلمة المرور (2026-12-13)
+- **دمج عميل SWATLAP WhatsCRM API v1 ومخزن الإعدادات المشفّرة ([SwatlapWhatsCrmClient.php](app/Services/SwatlapWhatsCrmClient.php)، [WhatsAppService.php](app/Services/WhatsAppService.php)، و[services.php](config/services.php))**:
+  - دمج SDK الربط الخارجي (`X-App-Id` + `Authorization: Bearer`) مع دعم كامل لتكوين القيم من واجهة السوبر أدمن أو من `.env` (`WHATSCRM_API_URL`، `WHATSCRM_APP_ID`، `WHATSCRM_APP_KEY`، `WHATSCRM_WEBHOOK_SECRET`، `WHATSCRM_COUNTRY_CODE`).
+  - تشفير `APP_KEY` و`WEBHOOK_SECRET` عبر `Crypt::encryptString` مع الإبقاء التلقائي على المفاتيح المحفوظة عند تحديث القوالب، وتطبيع أرقام الهواتف المحلية والدولية تلقائياً.
+  - إضافة ترحيل ونماذج تتبع مستقلة ([create_whatsapp_otps_and_dispatches_tables](database/migrations/2026_12_13_023937_create_whatsapp_otps_and_dispatches_tables.php)، [WhatsappOtp.php](app/Models/WhatsappOtp.php)، و[WhatsappDispatch.php](app/Models/WhatsappDispatch.php)).
+- **شاشة المدير الفائق لإعدادات الربط والقوالب وتتبع التوصيل ([whatsapp.blade.php](resources/views/super-admin/whatsapp.blade.php) و[SuperAdminController.php](app/Http/Controllers/SuperAdminController.php))**:
+  - صفحة `/super-admin/whatsapp` لإدارة الخانات الثلاث (`WHATSCRM_API_URL`, `WHATSCRM_APP_ID`, `WHATSCRM_APP_KEY`)، وزر **فحص الاتصال واستهلاك الحصة (`GET /application` و`/usage`)**، واختبار الإرسال المباشر، وسجل تتبع الحالات (`pending`, `accepted`, `delivered`, `read`, `failed`).
+  - **9 قوالب رسائل عربية قابلة للتعديل والتعطيل الفردي**: الترحيب وتفعيل الحساب (`welcome_account`)، رابط الدعوة (`invite_link`)، دخول OTP (`otp_login`)، استعادة كلمة المرور (`password_reset_otp`)، التذكير بالمهام (`task_reminder`)، إشعارات البوابة (`portal_notification`)، تنبيهات السلامة العاجلة (`urgent_safety_alert`)، إشعار حضور الكشاف (`attendance_notice`)، وتذكير الاشتراكات (`due_reminder`).
+- **الأحداث التلقائية ونسيت كلمة المرور وOTP والويبهوك الموقّع ([AuthController.php](app/Http/Controllers/AuthController.php)، [NotificationService.php](app/Services/NotificationService.php)، [MembershipAndTransferService.php](app/Services/MembershipAndTransferService.php)، [OpsBackupAndMigrationService.php](app/Services/OpsBackupAndMigrationService.php))**:
+  - ربط الإشعارات، الترحيب عند قبول الدعوة أو الانضمام، إرسال روابط الدعوة، والتذكير بالمهام غير المؤكدة/المتأخرة تلقائياً عبر WhatsCRM.
+  - بناء شاشات **نسيت كلمة المرور عبر OTP واتساب** (`/forgot-password`) و**الدخول السريع عبر OTP واتساب** (`/login/otp`) بتصميم `Lamp Login V5` في [forgot-password.blade.php](resources/views/auth/forgot-password.blade.php) و[otp-login.blade.php](resources/views/auth/otp-login.blade.php).
+  - استقبال تحديثات حالة الرسائل (`POST /webhooks/whatscrm`) مع التحقق الصارم من التوقيع عبر `X-WhatsCRM-Signature`.
+- **التحقق والاختبارات**: إضافة حزمة [WhatsCrmNotificationsAndOtpTest.php](tests/Feature/WhatsCrmNotificationsAndOtpTest.php) (`2` اختبار شامل)، واجتياز كامل اختبارات المنصة (`32` اختباراً / `439` تحققاً) عبر Pest 4.
 
 ### `v1.8.0` — منح المدير الفائق (`Super Admin`) وصولاً شاملاً لكافة البوابات والمساحات والبيانات (2026-12-13)
 - **تعميم صلاحيات المدير الفائق ([User.php](app/Models/User.php) و[AuthorizationScopeService.php](app/Services/AuthorizationScopeService.php))**:

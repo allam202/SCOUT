@@ -22,6 +22,10 @@ return Application::configure(basePath: dirname(__DIR__))
             EnsureOperationalAccess::class,
         ]);
 
+        $middleware->validateCsrfTokens(except: [
+            'webhooks/whatscrm',
+        ]);
+
         $middleware->alias([
             'active.user' => EnsureUserActive::class,
             'feature' => EnsureFeatureEnabled::class,

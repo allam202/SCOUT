@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\NotificationLog;
 use App\Models\PortalNotification;
 use App\Models\User;
+use Throwable;
 
 class NotificationService
 {
@@ -55,6 +56,38 @@ class NotificationService
             'scheduled_at' => now(),
             'attempted_at' => now(),
         ]);
+
+        $phone = $recipient->phone ?: $recipient->person?->phone;
+        if ($phone) {
+            try {
+                $templateKey = ($isSafetyMandatory || $priority === 'urgent')
+                    ? 'urgent_safety_alert'
+                    : (in_array($sourceType, ['operational_task', 'task_assigned', 'task_reassigned', 'task_apology', 'task_reminder'], true)
+                        ? 'task_reminder'
+                        : ($sourceType === 'member_due' ? 'due_reminder' : 'portal_notification'));
+
+                app(WhatsAppService::class)->sendTemplate(
+                    $templateKey,
+                    $phone,
+                    [
+                        'name' => $recipient->name,
+                        'guardian_name' => $recipient->name,
+                        'title' => $titleAr,
+                        'body' => $bodyAr ?? '',
+                        'task_title' => $titleAr,
+                        'due_at' => now()->addDay()->format('Y-m-d'),
+                        'unit_name' => '',
+                        'action_url' => $actionUrl ?? route('portal.home'),
+                        'checkout_url' => $actionUrl ?? route('parent.checkout'),
+                        'scout_name' => $recipient->name,
+                        'amount' => '',
+                    ],
+                    $recipient,
+                    $notification->id
+                );
+            } catch (Throwable) {
+            }
+        }
 
         return $notification;
     }

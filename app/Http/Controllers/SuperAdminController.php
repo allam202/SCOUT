@@ -21,11 +21,13 @@ use App\Models\User;
 use App\Models\UserInvitation;
 use App\Models\UserRole;
 use App\Models\Venue;
+use App\Models\WhatsappDispatch;
 use App\Services\AuditService;
 use App\Services\FeatureRegistryService;
 use App\Services\MembershipAndTransferService;
 use App\Services\OpsBackupAndMigrationService;
 use App\Services\QrCodeService;
+use App\Services\WhatsAppService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -307,7 +309,24 @@ class SuperAdminController extends Controller
             'portal_scope' => $validated['portal_scope'],
         ]);
 
-        return back()->with('status', 'تم إنشاء رابط الدعوة الصالح لمدة 7 أيام: '.route('invite.show', $plainToken));
+        $inviteUrl = route('invite.show', $plainToken);
+        $waNote = '';
+        if ($invitation->phone) {
+            try {
+                $sent = app(WhatsAppService::class)->sendTemplate('invite_link', $invitation->phone, [
+                    'name' => $invitation->email,
+                    'role' => $validated['portal_scope'],
+                    'invite_url' => $inviteUrl,
+                    'expires_at' => $invitation->expires_at?->format('Y-m-d') ?? '',
+                ]);
+                if ($sent && $sent->status !== 'failed') {
+                    $waNote = ' (وتم إرسال الرابط عبر واتساب)';
+                }
+            } catch (\Throwable) {
+            }
+        }
+
+        return back()->with('status', "تم إنشاء رابط الدعوة الصالح لمدة 7 أيام{$waNote}: ".$inviteUrl);
     }
 
     public function assignRole(Request $request, User $user): RedirectResponse
@@ -398,7 +417,20 @@ class SuperAdminController extends Controller
 
         $this->audit->log('user.invitation_resent', $request->user(), $invitation, 'إعادة توليد وتمديد رابط الدعوة');
 
-        return back()->with('status', 'تم تجديد رابط الدعوة لمدة 7 أيام: '.route('invite.show', $plainToken));
+        $inviteUrl = route('invite.show', $plainToken);
+        if ($invitation->phone) {
+            try {
+                app(WhatsAppService::class)->sendTemplate('invite_link', $invitation->phone, [
+                    'name' => $invitation->email,
+                    'role' => $invitation->portal_scope,
+                    'invite_url' => $inviteUrl,
+                    'expires_at' => $invitation->expires_at?->format('Y-m-d') ?? '',
+                ]);
+            } catch (\Throwable) {
+            }
+        }
+
+        return back()->with('status', 'تم تجديد رابط الدعوة لمدة 7 أيام: '.$inviteUrl);
     }
 
     public function startRolePreview(Request $request): RedirectResponse
@@ -755,5 +787,65 @@ class SuperAdminController extends Controller
         };
 
         return back()->with('status', $msg);
+    }
+
+    public function whatsapp(WhatsAppService $whatsapp): View
+    {
+        return view('super-admin.whatsapp', [
+            'cfg' => $whatsapp->getConfig(),
+            'dispatches' => WhatsappDispatch::with('user')->latest('id')->limit(40)->get(),
+        ]);
+    }
+
+    public function updateWhatsappSettings(Request $request, WhatsAppService $whatsapp): RedirectResponse
+    {
+        $validated = $request->validate([
+            'enabled' => ['nullable', 'boolean'],
+            'api_url' => ['nullable', 'url', 'max:300'],
+            'app_id' => ['nullable', 'string', 'max:120'],
+            'app_key' => ['nullable', 'string', 'max:250'],
+            'clear_app_key' => ['nullable', 'boolean'],
+            'webhook_secret' => ['nullable', 'string', 'max:250'],
+            'clear_webhook_secret' => ['nullable', 'boolean'],
+            'country_code' => ['nullable', 'string', 'max:8'],
+            'timeout_seconds' => ['nullable', 'integer', 'min:5', 'max:60'],
+            'templates' => ['nullable', 'array'],
+            'templates.*.enabled' => ['nullable', 'boolean'],
+            'templates.*.body' => ['nullable', 'string', 'max:2000'],
+        ]);
+
+        $whatsapp->updateSettings([
+            ...$validated,
+            'enabled' => $request->boolean('enabled'),
+            'clear_app_key' => $request->boolean('clear_app_key'),
+            'clear_webhook_secret' => $request->boolean('clear_webhook_secret'),
+        ], $request->user());
+
+        return back()->with('status', 'تم حفظ إعدادات اتصال WhatsCRM وقوالب الرسائل بنجاح.');
+    }
+
+    public function testWhatsappConnection(WhatsAppService $whatsapp): RedirectResponse
+    {
+        $result = $whatsapp->testConnection();
+
+        return back()
+            ->with('whatsapp_connection_result', $result)
+            ->with($result['ok'] ? 'status' : 'error', $result['message']);
+    }
+
+    public function sendWhatsappTest(Request $request, WhatsAppService $whatsapp): RedirectResponse
+    {
+        $validated = $request->validate([
+            'phone' => ['required', 'string', 'max:40'],
+            'message' => ['required', 'string', 'max:2000'],
+        ]);
+
+        try {
+            $dispatch = $whatsapp->sendRawTest($validated['phone'], $validated['message'], $request->user());
+        } catch (ValidationException $e) {
+            return back()->withErrors($e->errors());
+        }
+
+        return back()->with('status', "تم إرسال رسالة الواتساب التجريبية إلى ({$dispatch->recipient_phone}) بنجاح (UUID: ".($dispatch->message_uuid ?? 'accepted').').');
     }
 }

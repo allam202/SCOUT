@@ -325,16 +325,57 @@ class OpsBackupAndMigrationService
             $summary['affected'] = $ending;
             $summary['message'] = $ending > 0 ? 'الموسم النشط يقترب من نهايته — يرجى مراجعة قائمة الإغلاق.' : 'الموسم ما زال ضمن الإطار الزمني.';
         } elseif ($rule->rule_key === 'task_unconfirmed') {
-            $unconfirmed = OperationalTask::whereIn('status', ['pending_acceptance', 'assigned'])->count();
-            $summary['affected'] = $unconfirmed;
-            $summary['message'] = "يوجد {$unconfirmed} تكليف بانتظار التأكيد.";
+            $tasks = OperationalTask::with(['assignee.user', 'unit'])
+                ->whereIn('status', ['awaiting_confirmation', 'pending_acceptance', 'assigned'])
+                ->get();
+            $reminded = 0;
+            foreach ($tasks as $task) {
+                $assigneeUser = $task->assignee?->user;
+                if ($assigneeUser) {
+                    $notifications->notify(
+                        $assigneeUser,
+                        $task->title_ar,
+                        'مهمة بانتظار تأكيد الاستلام والبدء عبر بوابة القادة.',
+                        'task_reminder',
+                        $task->id,
+                        'normal',
+                        true,
+                        route('leader.tasks'),
+                        'auto-task-unconfirmed-'.$task->id.'-'.now()->format('Y-m-d')
+                    );
+                    $reminded++;
+                }
+            }
+            $summary['affected'] = $tasks->count();
+            $summary['reminded'] = $reminded;
+            $summary['message'] = "يوجد {$tasks->count()} تكليف بانتظار التأكيد (تم تذكير {$reminded} مكلّف).";
         } elseif ($rule->rule_key === 'prep_overdue') {
-            $overduePrep = OperationalTask::whereIn('status', ['pending_acceptance', 'assigned', 'in_progress'])
+            $tasks = OperationalTask::with(['assignee.user', 'unit'])
+                ->whereIn('status', ['awaiting_confirmation', 'pending_acceptance', 'assigned', 'in_progress'])
                 ->whereNotNull('prep_deadline_at')
                 ->where('prep_deadline_at', '<', now())
-                ->count();
-            $summary['affected'] = $overduePrep;
-            $summary['message'] = "تم رصد {$overduePrep} مهمة تحضير متأخرة عن الموعد المحدد.";
+                ->get();
+            $reminded = 0;
+            foreach ($tasks as $task) {
+                $assigneeUser = $task->assignee?->user;
+                if ($assigneeUser) {
+                    $notifications->notify(
+                        $assigneeUser,
+                        'تأخر تحضير: '.$task->title_ar,
+                        'تجاوزت هذه المهمة موعد التحضير المحدد — يرجى المراجعة والإنجاز.',
+                        'task_reminder',
+                        $task->id,
+                        'high',
+                        true,
+                        route('leader.tasks'),
+                        'auto-prep-overdue-'.$task->id.'-'.now()->format('Y-m-d')
+                    );
+                    $reminded++;
+                }
+            }
+            $summary['affected'] = $tasks->count();
+            $summary['reminded'] = $reminded;
+            $summary['message'] = "تم رصد {$tasks->count()} مهمة تحضير متأخرة (تم إرسال {$reminded} تذكير).";
         } elseif ($rule->rule_key === 'consent_missing') {
             $pendingConsents = ConsentRecord::where('status', 'pending')->count();
             $summary['affected'] = $pendingConsents;

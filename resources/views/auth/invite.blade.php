@@ -23,6 +23,10 @@
                     <div class="field-box"><input type="text" name="name" value="{{ old('name') }}" required></div>
                 </div>
                 <div class="field">
+                    <label class="field-label">رقم الواتساب (لاستلام الترحيب وتنبيهات البوابة وOTP)</label>
+                    <div class="field-box"><input type="text" name="phone" value="{{ old('phone', $invitation->phone) }}" placeholder="مثال: 01012345678"></div>
+                </div>
+                <div class="field">
                     <label class="field-label">كلمة المرور الجديدة</label>
                     <div class="field-box"><input type="password" name="password" required></div>
                 </div>

@@ -4,6 +4,7 @@
         ['label' => 'سجل الميزات M01–M41', 'href' => route('super-admin.features'), 'active' => true, 'icon' => '⚙'],
         ['label' => 'الحسابات والصلاحيات', 'href' => route('super-admin.accounts'), 'active' => false, 'icon' => '👤'],
         ['label' => 'النظام والنسخ والأتمتة', 'href' => route('super-admin.system'), 'active' => false, 'icon' => '🛡'],
+        ['label' => 'إعدادات وقوالب واتساب', 'href' => route('super-admin.whatsapp'), 'active' => false, 'icon' => '💬'],
     ];
 @endphp
 

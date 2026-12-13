@@ -35,4 +35,12 @@ return [
         ],
     ],
 
+    'whatscrm' => [
+        'api_url' => env('WHATSCRM_API_URL', ''),
+        'app_id' => env('WHATSCRM_APP_ID', ''),
+        'app_key' => env('WHATSCRM_APP_KEY', ''),
+        'webhook_secret' => env('WHATSCRM_WEBHOOK_SECRET', ''),
+        'country_code' => env('WHATSCRM_COUNTRY_CODE', '20'),
+    ],
+
 ];

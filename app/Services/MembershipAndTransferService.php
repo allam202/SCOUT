@@ -118,6 +118,17 @@ class MembershipAndTransferService
                 'unit_id' => $targetUnit->id,
             ], 'unit', $targetUnit->id);
 
+            if ($person->phone) {
+                try {
+                    app(WhatsAppService::class)->sendTemplate('welcome_account', $person->phone, [
+                        'name' => $person->full_name_ar,
+                        'membership_number' => $person->membership_number,
+                        'email' => $person->email ?? '—',
+                    ], $person->user);
+                } catch (\Throwable) {
+                }
+            }
+
             return $person;
         });
     }

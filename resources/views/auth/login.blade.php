@@ -16,6 +16,12 @@
 
             <h1>مرحباً بعودتك<span>أضِئ بوابتك الكشفية</span></h1>
 
+            @if(session('status'))
+                <div class="p-3 rounded-2xl bg-emerald-500/20 border border-emerald-400/45 text-xs text-emerald-100">
+                    {{ session('status') }}
+                </div>
+            @endif
+
             @if($errors->any())
                 <div class="p-3 rounded-2xl bg-red-500/20 border border-red-400/45 text-xs text-red-100">
                     {{ $errors->first() }}
@@ -69,6 +75,7 @@
                         <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
                         <span>تذكر جلسة هذا الجهاز</span>
                     </label>
+                    <a href="{{ route('password.request') }}" class="link">نسيت كلمة المرور؟</a>
                 </div>
 
                 <button type="submit" class="submit">
@@ -80,6 +87,7 @@
             </form>
 
             <div class="pt-4 border-t border-white/10 flex items-center justify-between flex-wrap gap-2 text-xs">
+                <a href="{{ route('login.otp.show') }}" class="link">الدخول برمز واتساب (OTP)</a>
                 @if($features->isEnabled('M01'))
                     <a href="{{ route('public.join') }}" class="link">تقديم طلب انضمام</a>
                 @endif
