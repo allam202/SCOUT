@@ -1,5 +1,7 @@
 <?php
 
+use App\Models\AuditLog;
+use App\Models\AutomationRule;
 use App\Models\MigrationFingerprint;
 use App\Models\Person;
 use App\Models\ScheduledJobRun;
@@ -152,4 +154,92 @@ PHP);
         DB::table('migrations')->where('migration', $migName)->delete();
         @unlink($migPath);
     }
+});
+
+test('automation rules section shows execution status, enforces stop/mandatory safety rules, and supports individual and bulk disabling', function (): void {
+    $init = app(SetupAndTemplatesService::class)->initializeSystem([
+        'super_admin_name' => 'Admin',
+        'super_admin_email' => 'admin@ummah.test',
+        'super_admin_password' => 'StrongPass123!',
+        'group_leader_name' => 'Leader',
+        'group_leader_email' => 'leader@ummah.test',
+        'group_leader_password' => 'StrongPass123!',
+        'operating_profile' => 'full_suite',
+    ]);
+    $admin = $init['super_admin'];
+    $leader = $init['group_leader'];
+
+    $this->actingAs($admin)
+        ->get(route('super-admin.system'))
+        ->assertOk()
+        ->assertSee('data-automation-bulk-root', false)
+        ->assertSee('شغّالة ومفعّلة')
+        ->assertSee('فحص دوري ومباشر للبيانات')
+        ->assertSee('إلزامية (§72)');
+
+    $optionalRule = AutomationRule::where('rule_key', 'custody_overdue')->firstOrFail();
+    $mandatoryRule = AutomationRule::where('rule_key', 'consent_missing')->firstOrFail();
+
+    // Non-super-admin cannot toggle or bulk-update automations
+    $this->actingAs($leader)
+        ->post(route('super-admin.automations.toggle', $optionalRule), ['enabled' => 0])
+        ->assertForbidden();
+
+    // Disable optional rule
+    $this->actingAs($admin)
+        ->post(route('super-admin.automations.toggle', $optionalRule), [
+            'enabled' => '0',
+            'reason' => 'تعطيل مؤقت',
+        ])
+        ->assertRedirect();
+
+    expect($optionalRule->fresh()->is_enabled)->toBeFalse();
+    expect(AuditLog::where('action', 'automation.toggled')->exists())->toBeTrue();
+
+    // Disabled rule cannot be executed until re-enabled
+    $this->actingAs($admin)
+        ->post(route('super-admin.automations.run', $optionalRule))
+        ->assertSessionHasErrors('rule');
+    expect($optionalRule->executions()->count())->toBe(0);
+
+    // Mandatory safety rule CANNOT be disabled
+    $this->actingAs($admin)
+        ->post(route('super-admin.automations.toggle', $mandatoryRule), ['enabled' => '0'])
+        ->assertSessionHasErrors('rule');
+    expect($mandatoryRule->fresh()->is_enabled)->toBeTrue();
+
+    // Re-enable optional rule & execute cleanly
+    $this->actingAs($admin)
+        ->post(route('super-admin.automations.toggle', $optionalRule), ['enabled' => '1'])
+        ->assertRedirect();
+    $this->actingAs($admin)
+        ->post(route('super-admin.automations.run', $optionalRule))
+        ->assertRedirect();
+    expect($optionalRule->executions()->count())->toBe(1);
+
+    // Bulk disable all optional rules keeps mandatory rules enabled
+    $mandatoryCount = AutomationRule::where('is_mandatory', true)->count();
+    $this->actingAs($admin)
+        ->post(route('super-admin.automations.bulk'), ['mode' => 'disable_all_optional'])
+        ->assertRedirect();
+
+    expect(AutomationRule::where('is_mandatory', false)->where('is_enabled', true)->count())->toBe(0);
+    expect(AutomationRule::where('is_mandatory', true)->where('is_enabled', true)->count())->toBe($mandatoryCount);
+
+    // Bulk enable selected only turns on selected optional + keeps mandatory active
+    $this->actingAs($admin)
+        ->post(route('super-admin.automations.bulk'), [
+            'mode' => 'enable_selected_only',
+            'selected_rules' => [$optionalRule->id],
+        ])
+        ->assertRedirect();
+
+    expect($optionalRule->fresh()->is_enabled)->toBeTrue();
+    expect(AutomationRule::where('is_mandatory', false)->where('is_enabled', true)->count())->toBe(1);
+
+    // Bulk enable all restores all 28 rules active
+    $this->actingAs($admin)
+        ->post(route('super-admin.automations.bulk'), ['mode' => 'enable_all'])
+        ->assertRedirect();
+    expect(AutomationRule::where('is_enabled', true)->count())->toBe(28);
 });

@@ -115,6 +115,8 @@ Route::prefix('super-admin')
         Route::post('/migrations/run', [SuperAdminController::class, 'runPendingMigrations'])->name('migrations.run');
         Route::post('/migrations/{migration}/reapply', [SuperAdminController::class, 'reapplyMigration'])->name('migrations.reapply');
         Route::post('/migrations/{migration}/seal', [SuperAdminController::class, 'sealMigration'])->name('migrations.seal');
+        Route::post('/automations/bulk', [SuperAdminController::class, 'bulkAutomations'])->name('automations.bulk');
+        Route::post('/automations/{rule}/toggle', [SuperAdminController::class, 'toggleAutomation'])->name('automations.toggle');
         Route::post('/automations/{rule}/run', [SuperAdminController::class, 'runAutomation'])->name('automations.run');
     });
 

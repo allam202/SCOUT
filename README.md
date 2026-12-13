@@ -275,10 +275,10 @@ npm run build
 │   │   ├── ummah-glass.css          # متغيرات وأنماط الـ 7 حزم مع دعم RTL والسمات الـ 6
 │   │   └── lamp-login-v5.css        # أنماط مسرح المصباح والزجاج الكاوستيك لصفحة الدخول
 │   ├── js/
-│   │   ├── ummah-glass.js           # تفاعلات القوائم و⌘K والماسح الحي والاختيار الجماعي للميزات
+│   │   ├── ummah-glass.js           # تفاعلات القوائم و⌘K والماسح الحي والاختيار الجماعي للميزات والأتمتة
 │   │   └── lamp-login-v5.js         # فيزياء سلسلة السحب (Verlet) وطيات المصباح والصوت والغبار
 │   └── views/                       # قوالب Blade ومكونات Glass لجميع البوابات وصفحات الطباعة والمعسكرات
-├── routes/web.php                   # مسارات المنظومة (إجمالي 244 مساراً مسجلاً في التطبيق)
+├── routes/web.php                   # مسارات المنظومة (إجمالي 246 مساراً مسجلاً في التطبيق)
 └── tests/Feature/                   # حزم اختبارات القبول والأمان الشاملة (Pest)
 ```
 
@@ -294,6 +294,16 @@ npm run build
 ---
 
 ## سجل الإصدارات والتحديثات (Changelog / Release History)
+
+### `v1.7.0` — توضيح حالة وآلية قواعد الأتمتة وشرط الإيقاف (§72) وتفعيلها وتعطيلها فردياً وجماعياً (2026-12-13)
+- **تطوير محرك قواعد الأتمتة ([OpsBackupAndMigrationService.php](app/Services/OpsBackupAndMigrationService.php) و[SuperAdminController.php](app/Http/Controllers/SuperAdminController.php))**:
+  - إضافة مسارَي `POST /super-admin/automations/{rule}/toggle` (`super-admin.automations.toggle`) و`POST /super-admin/automations/bulk` (`super-admin.automations.bulk`) مع تسجيل `AuditLog` (`automation.toggled` و`automation.bulk_updated`).
+  - تطبيق حماية إلزامية لقواعد السلامة والنظام الأربعة (`consent_missing`, `roll_call_incomplete`, `backup_failed`, `scheduled_job_failed`) بحيث لا يمكن تعطيلها، ومنع تشغيل أي قاعدة اختيارية معطّلة قبل إعادة تفعيلها.
+  - توسيع الفحص المباشر للبيانات ليشمل `task_unconfirmed`, `prep_overdue`, `consent_missing`, `consecutive_absences`, `backup_failed`, و`scheduled_job_failed`، وتوصيف كل قاعدة من الـ `28` قاعدة بين **فحص دوري ومباشر** و**رصد سلامة إلزامي** و**قاعدة حدثية لحظية**.
+- **واجهة بوابة المدير الفائق ([system.blade.php](resources/views/super-admin/system.blade.php) و[ummah-glass.js](resources/js/ummah-glass.js))**:
+  - تحديث مؤشر القواعد في الأعلى ليُظهر عدد القواعد الشغّالة فعلياً من إجمالي `28` قاعدة وعدد المعطّلة والإلزامية.
+  - توسيع قسم **قواعد الأتمتة وشرط الإيقاف (§72)** لعرض: شارة الحالة (**شغّالة ومفعّلة** / **معطّلة**)، شارة آلية التشغيل، شرط التفعيل والإجراء والمستلم، شرط الإيقاف (§72)، وقت وملخص آخر تنفيذ، زر **تفعيل / تعطيل** لكل قاعدة اختيارية، وشريط تصفية وبحث وتحكم جماعي (**تفعيل الكل** / **تفعيل المختار فقط (+ الإلزامية)** / **تعطيل كل الاختيارية**).
+- **التحقق والاختبارات**: إضافة اختبارات قواعد الأتمتة والتحكم في التعطيل في [BackupAndMigrationCenterTest.php](tests/Feature/BackupAndMigrationCenterTest.php)، واجتياز كامل اختبارات المنصة (`29` اختباراً / `351` تحققاً) عبر Pest 4.
 
 ### `v1.6.0` — التحكم الجماعي والانتقائي في الميزات مع حماية الأساسيات (`/super-admin/features`) (2026-12-13)
 - **التحكم الجماعي في سجل الميزات ([FeatureRegistryService.php](app/Services/FeatureRegistryService.php) و[SuperAdminController.php](app/Http/Controllers/SuperAdminController.php))**:

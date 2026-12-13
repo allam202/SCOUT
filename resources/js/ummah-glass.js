@@ -292,6 +292,7 @@ export function initUmmahGlass() {
     initHoopUploader();
     initCardScanners();
     initFeatureBulkControls();
+    initAutomationControls();
 }
 
 function playScanTone(type = 'ok') {
@@ -607,6 +608,70 @@ function initFeatureBulkControls() {
             });
         });
 
+        refreshCount();
+    });
+}
+
+function initAutomationControls() {
+    document.querySelectorAll('[data-automation-bulk-root]').forEach((root) => {
+        const rows = Array.from(root.querySelectorAll('[data-auto-row]'));
+        const checkboxes = Array.from(root.querySelectorAll('[data-auto-checkbox]'));
+        const countEl = root.querySelector('[data-auto-selected-count]');
+        const searchInput = root.querySelector('[data-auto-search]');
+        let activeFilter = 'all';
+
+        const refreshCount = () => {
+            if (countEl) {
+                countEl.textContent = String(checkboxes.filter((c) => c.checked).length);
+            }
+        };
+
+        const applyFilter = () => {
+            const q = (searchInput?.value || '').trim().toLowerCase();
+            rows.forEach((row) => {
+                const isEnabled = row.dataset.enabled === '1';
+                const isMandatory = row.dataset.mandatory === '1';
+                const hay = (row.dataset.search || '').toLowerCase();
+
+                let matchFilter = true;
+                if (activeFilter === 'enabled') matchFilter = isEnabled;
+                else if (activeFilter === 'disabled') matchFilter = !isEnabled;
+                else if (activeFilter === 'mandatory') matchFilter = isMandatory;
+
+                const matchQuery = q === '' || hay.includes(q);
+                row.hidden = !(matchFilter && matchQuery);
+            });
+        };
+
+        checkboxes.forEach((cb) => cb.addEventListener('change', refreshCount));
+
+        root.querySelectorAll('[data-auto-filter]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                activeFilter = btn.dataset.autoFilter || 'all';
+                root.querySelectorAll('[data-auto-filter]').forEach((b) => {
+                    b.classList.toggle('accent', b === btn);
+                    b.classList.toggle('glass', b !== btn);
+                });
+                applyFilter();
+            });
+        });
+
+        root.querySelectorAll('[data-auto-select]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                const mode = btn.dataset.autoSelect;
+                checkboxes.forEach((cb) => {
+                    const row = cb.closest('[data-auto-row]');
+                    if (mode === 'all') {
+                        if (!row || !row.hidden) cb.checked = true;
+                    } else if (mode === 'none') {
+                        cb.checked = false;
+                    }
+                });
+                refreshCount();
+            });
+        });
+
+        searchInput?.addEventListener('input', applyFilter);
         refreshCount();
     });
 }

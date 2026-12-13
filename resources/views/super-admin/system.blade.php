@@ -47,10 +47,15 @@
             <div class="kpi-num tabular">{{ $modifiedCount }}</div>
             <div class="kpi-foot"><strong>ملفات ترحيل معدّلة على القرص</strong><small>{{ $syncedCount }} مطابقة · {{ $unbaselinedCount }} دون بصمة</small></div>
         </div>
+        @php
+            $enabledAutoCount = $automations->where('is_enabled', true)->count();
+            $disabledAutoCount = $automations->where('is_enabled', false)->count();
+            $mandatoryAutoCount = $automations->where('is_mandatory', true)->count();
+        @endphp
         <div class="s3 kpi">
             <div class="kpi-top"><span class="kpi-ic">🛡</span><span class="status {{ $incidents->isNotEmpty() ? 'late' : 'on' }}">{{ $incidents->count() }} حوادث</span></div>
-            <div class="kpi-num tabular">{{ $automations->count() }}</div>
-            <div class="kpi-foot"><strong>قواعد الأتمتة النشطة</strong><small>مراقبة مستمرة لأي فشل ترحيل أو نسخة</small></div>
+            <div class="kpi-num tabular">{{ $enabledAutoCount }} / {{ $automations->count() }}</div>
+            <div class="kpi-foot"><strong>قواعد الأتمتة الشغّالة</strong><small>{{ $disabledAutoCount }} معطّلة · {{ $mandatoryAutoCount }} إلزامية محمية</small></div>
         </div>
 
         {{-- Backup Settings & Schedule Control --}}
@@ -317,27 +322,146 @@
             </div>
         </section>
 
-        <section class="s6 card space-y-3">
-            <h2 class="text-lg font-bold">قواعد الأتمتة وشرط الإيقاف (§72)</h2>
-            <div class="space-y-2 max-h-96 overflow-y-auto">
-                @forelse($automations as $rule)
-                    <div class="pcard flex items-center justify-between gap-2 text-xs">
-                        <div>
-                            <strong class="block">{{ $rule->rule_key }} — {{ $rule->name_ar }}</strong>
-                            <span class="text-[var(--muted)]">الشرط: {{ $rule->event_condition }} | الإيقاف: {{ $rule->stop_condition }}</span>
-                        </div>
-                        <form method="POST" action="{{ route('super-admin.automations.run', $rule) }}">
-                            @csrf
-                            <button type="submit" class="btn glass sm">تشغيل</button>
-                        </form>
+        <section class="s12 card space-y-4" data-automation-bulk-root>
+            <div class="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                    <h2 class="text-lg font-bold">قواعد الأتمتة وشرط الإيقاف (§72)</h2>
+                    <p class="text-xs text-[var(--muted)]">يوضح هذا الجدول حالة كل قاعدة (شغّالة أم معطّلة)، وآلية عملها (فحص مجدول/يدوي أم حدث لحظي)، وشرط إيقافها التلقائي، مع تحكم فردي وجماعي يحفظ القواعد الإلزامية.</p>
+                </div>
+                <div class="flex flex-wrap gap-1.5 text-xs">
+                    <span class="status on tabular">شغّالة: {{ $enabledAutoCount }}</span>
+                    <span class="status away tabular">معطّلة: {{ $disabledAutoCount }}</span>
+                    <span class="badge accent tabular">إلزامية للسلامة (§72): {{ $mandatoryAutoCount }}</span>
+                    <span class="badge tabular">المحددة: <strong data-auto-selected-count>0</strong></span>
+                </div>
+            </div>
+
+            <form id="bulk-automations-form" method="POST" action="{{ route('super-admin.automations.bulk') }}" class="space-y-2 text-xs">
+                @csrf
+                <div class="flex flex-wrap items-center justify-between gap-2 pcard !p-2.5">
+                    <div class="flex flex-wrap items-center gap-1.5">
+                        <button type="button" data-auto-filter="all" class="btn accent sm">الكل ({{ $automations->count() }})</button>
+                        <button type="button" data-auto-filter="enabled" class="btn glass sm">الشغّالة ({{ $enabledAutoCount }})</button>
+                        <button type="button" data-auto-filter="disabled" class="btn glass sm">المعطّلة ({{ $disabledAutoCount }})</button>
+                        <button type="button" data-auto-filter="mandatory" class="btn glass sm">الإلزامية ({{ $mandatoryAutoCount }})</button>
+                        <span class="mx-1 text-[var(--faint)]">|</span>
+                        <button type="button" data-auto-select="all" class="btn glass sm">تحديد الاختياري</button>
+                        <button type="button" data-auto-select="none" class="btn glass sm">إلغاء التحديد</button>
                     </div>
-                @empty
-                    <div class="p-4 text-xs text-[var(--muted)]">لا توجد قواعد مسجلة.</div>
-                @endforelse
+                    <input type="search" data-auto-search placeholder="بحث بالرمز أو الاسم أو الشرط..." class="glass-input !py-1.5 w-full sm:w-64">
+                </div>
+
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <input type="text" name="reason" placeholder="سبب التعديل الجماعي على القواعد (اختياري)..." class="glass-input !py-1.5 w-full sm:w-72">
+                    <div class="flex flex-wrap gap-1.5">
+                        <button type="submit" name="mode" value="enable_all" class="btn accent sm">✓ تفعيل الكل</button>
+                        <button type="submit" name="mode" value="enable_selected_only" class="btn dark sm">☑ تفعيل المختار فقط (+ الإلزامية)</button>
+                        <button type="submit" name="mode" value="disable_all_optional" class="btn danger sm" onclick="return confirm('سيتم تعطيل جميع القواعد الاختيارية والإبقاء على القواعد الإلزامية للسلامة (§72) فقط. هل تريد المتابعة؟');">✕ تعطيل كل الاختيارية</button>
+                    </div>
+                </div>
+            </form>
+
+            <div class="glass-table-wrap max-h-[34rem] overflow-y-auto">
+                <table class="glass-table text-xs">
+                    <thead>
+                        <tr>
+                            <th class="w-10 text-center">تحديد</th>
+                            <th>القاعدة وآلية العمل</th>
+                            <th>شرط التفعيل والإجراء</th>
+                            <th>شرط الإيقاف (§72)</th>
+                            <th>الحالة وآخر تشغيل</th>
+                            <th>التحكم</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        @forelse($automations as $rule)
+                            @php
+                                $cap = $automationCapabilities[$rule->rule_key] ?? null;
+                                $modeLabel = $cap['mode_label_ar'] ?? 'قاعدة حدثية تلقائية عند وقوع الحدث';
+                                $lastExec = $rule->executions->sortByDesc('executed_at')->first();
+                            @endphp
+                            <tr
+                                data-auto-row
+                                data-enabled="{{ $rule->is_enabled ? '1' : '0' }}"
+                                data-mandatory="{{ $rule->is_mandatory ? '1' : '0' }}"
+                                data-search="{{ mb_strtolower($rule->rule_key.' '.$rule->name_ar.' '.$rule->event_condition.' '.$rule->stop_condition.' '.$modeLabel) }}"
+                            >
+                                <td class="text-center">
+                                    @if($rule->is_mandatory)
+                                        <input type="checkbox" checked disabled title="قاعدة إلزامية محمية (§72) لا تتعطل" class="w-4 h-4 accent-[var(--accent)] opacity-60 cursor-not-allowed">
+                                    @else
+                                        <input
+                                            type="checkbox"
+                                            name="selected_rules[]"
+                                            value="{{ $rule->id }}"
+                                            form="bulk-automations-form"
+                                            data-auto-checkbox
+                                            {{ $rule->is_enabled ? 'checked' : '' }}
+                                            aria-label="تحديد القاعدة {{ $rule->rule_key }}"
+                                            class="w-4 h-4 accent-[var(--accent)] cursor-pointer"
+                                        >
+                                    @endif
+                                </td>
+                                <td>
+                                    <strong class="block text-sm">{{ $rule->name_ar }}</strong>
+                                    <div class="flex flex-wrap items-center gap-1 mt-1">
+                                        <span class="mono-id text-[10px] text-[var(--muted)]">{{ $rule->rule_key }}</span>
+                                        <span class="badge {{ $cap ? 'accent' : '' }}">{{ $modeLabel }}</span>
+                                    </div>
+                                </td>
+                                <td>
+                                    <div class="font-semibold">عند: {{ $rule->event_condition }}</div>
+                                    <div class="text-[var(--muted)] mt-0.5">الإجراء: {{ $rule->action_description }} · المستلم: <span class="mono-id">{{ $rule->recipient_role }}</span></div>
+                                </td>
+                                <td>
+                                    <span class="badge">{{ $rule->stop_condition }}</span>
+                                </td>
+                                <td class="space-y-1">
+                                    <div class="flex flex-wrap gap-1">
+                                        <span class="status {{ $rule->is_enabled ? 'on' : 'away' }}">{{ $rule->is_enabled ? 'شغّالة ومفعّلة' : 'معطّلة' }}</span>
+                                        @if($rule->is_mandatory)
+                                            <span class="badge accent">إلزامية (§72)</span>
+                                        @endif
+                                    </div>
+                                    @if($lastExec)
+                                        <div class="text-[11px] text-[var(--muted)]">
+                                            <span class="tabular block">آخر فحص: {{ $lastExec->executed_at?->format('Y-m-d H:i') }}</span>
+                                            <span>{{ $lastExec->result_summary['message'] ?? 'نُفّذت' }}</span>
+                                        </div>
+                                    @else
+                                        <span class="text-[11px] text-[var(--faint)] block">لم تُختبر يدوياً بعد</span>
+                                    @endif
+                                </td>
+                                <td>
+                                    <div class="flex flex-wrap gap-1.5">
+                                        @if(! $rule->is_mandatory)
+                                            <form method="POST" action="{{ route('super-admin.automations.toggle', $rule) }}">
+                                                @csrf
+                                                <input type="hidden" name="enabled" value="{{ $rule->is_enabled ? '0' : '1' }}">
+                                                <button type="submit" class="btn {{ $rule->is_enabled ? 'danger' : 'accent' }} sm">
+                                                    {{ $rule->is_enabled ? 'تعطيل' : 'تفعيل' }}
+                                                </button>
+                                            </form>
+                                        @else
+                                            <span class="text-[11px] text-[var(--muted)] px-1">محمية (§72)</span>
+                                        @endif
+
+                                        <form method="POST" action="{{ route('super-admin.automations.run', $rule) }}">
+                                            @csrf
+                                            <button type="submit" class="btn glass sm" {{ $rule->is_enabled ? '' : 'disabled' }}>تشغيل الآن</button>
+                                        </form>
+                                    </div>
+                                </td>
+                            </tr>
+                        @empty
+                            <tr><td colspan="6" class="p-4 text-center text-xs text-[var(--muted)]">لا توجد قواعد مسجلة.</td></tr>
+                        @endforelse
+                    </tbody>
+                </table>
             </div>
         </section>
 
-        <section class="s6 card space-y-3">
+        <section class="s12 card space-y-3">
             <h2 class="text-lg font-bold">سجل عمليات الترحيل والرقابة</h2>
             <div class="glass-table-wrap max-h-96 overflow-y-auto">
                 <table class="glass-table text-xs">

@@ -2,14 +2,17 @@
 
 namespace App\Services;
 
+use App\Models\AbsenceFollowup;
 use App\Models\AutomationRule;
 use App\Models\Camp;
+use App\Models\ConsentRecord;
 use App\Models\CustodyRecord;
 use App\Models\InventoryItem;
 use App\Models\LeaderQualification;
 use App\Models\MemberDue;
 use App\Models\MigrationFingerprint;
 use App\Models\MigrationLog;
+use App\Models\OperationalTask;
 use App\Models\OrganizationalAssignment;
 use App\Models\ScheduledJobRun;
 use App\Models\Season;
@@ -108,12 +111,123 @@ class OpsBackupAndMigrationService
     }
 
     /**
+     * Metadata explaining how each automation rule triggers and whether it runs live batch scans or event hooks.
+     *
+     * @return array<string, array{engine_mode: string, mode_label_ar: string}>
+     */
+    public static function automationRuleCapabilities(): array
+    {
+        return [
+            'age_transition_approaching' => ['engine_mode' => 'batch_scanner', 'mode_label_ar' => 'فحص دوري ومباشر للبيانات'],
+            'custody_overdue' => ['engine_mode' => 'batch_scanner', 'mode_label_ar' => 'فحص دوري ومباشر للبيانات'],
+            'low_inventory' => ['engine_mode' => 'batch_scanner', 'mode_label_ar' => 'فحص دوري ومباشر للبيانات'],
+            'dues_generated' => ['engine_mode' => 'batch_scanner', 'mode_label_ar' => 'فحص دوري وإشعار أولياء الأمور'],
+            'camp_approaching' => ['engine_mode' => 'batch_scanner', 'mode_label_ar' => 'فحص دوري ومباشر للمعسكرات'],
+            'qualification_renewal' => ['engine_mode' => 'batch_scanner', 'mode_label_ar' => 'فحص دوري وإشعار القادة'],
+            'assignment_ending' => ['engine_mode' => 'batch_scanner', 'mode_label_ar' => 'فحص دوري للتكليفات'],
+            'season_ending' => ['engine_mode' => 'batch_scanner', 'mode_label_ar' => 'فحص دوري لحالة الموسم'],
+            'task_unconfirmed' => ['engine_mode' => 'batch_scanner', 'mode_label_ar' => 'فحص مباشر للمهام المعلّقة'],
+            'prep_overdue' => ['engine_mode' => 'batch_scanner', 'mode_label_ar' => 'فحص مباشر لتحضير الفقرات'],
+            'consent_missing' => ['engine_mode' => 'safety_monitor', 'mode_label_ar' => 'رصد إلزامي لتصاريح القُصّر'],
+            'consecutive_absences' => ['engine_mode' => 'event_and_scan', 'mode_label_ar' => 'تلقائي مع الحضور + فحص مفتوح'],
+            'backup_failed' => ['engine_mode' => 'safety_monitor', 'mode_label_ar' => 'رصد إلزامي للنسخ الاحتياطية'],
+            'scheduled_job_failed' => ['engine_mode' => 'safety_monitor', 'mode_label_ar' => 'رصد إلزامي للمهام المجدولة'],
+        ];
+    }
+
+    public function toggleAutomationRule(AutomationRule $rule, bool $enabled, User $actor, ?string $reason = null): AutomationRule
+    {
+        if (! $enabled && $rule->is_mandatory) {
+            throw ValidationException::withMessages([
+                'rule' => "القاعدة ({$rule->name_ar}) إلزامية للسلامة وحماية النظام (§72) ولا يمكن تعطيلها.",
+            ]);
+        }
+
+        $old = ['is_enabled' => $rule->is_enabled];
+        $rule->forceFill(['is_enabled' => $enabled])->save();
+
+        $this->audit->log(
+            'automation.toggled',
+            $actor,
+            $rule,
+            $reason ?? ($enabled ? 'تفعيل قاعدة أتمتة' : 'تعطيل قاعدة أتمتة'),
+            $old,
+            ['is_enabled' => $enabled]
+        );
+
+        return $rule->fresh();
+    }
+
+    /**
+     * Bulk activate or deactivate optional automation rules while keeping mandatory §72 rules active.
+     *
+     * @param  list<int|string>  $selectedIds
+     * @return array{mode: string, enabled_count: int, disabled_count: int}
+     */
+    public function bulkToggleAutomations(string $mode, User $actor, array $selectedIds = [], ?string $reason = null): array
+    {
+        if (! in_array($mode, ['enable_all', 'enable_selected_only', 'disable_all_optional'], true)) {
+            throw ValidationException::withMessages(['mode' => 'وضع التحكم الجماعي لقواعد الأتمتة غير صالح.']);
+        }
+
+        $selectedLookup = array_map('intval', $selectedIds);
+        if ($mode === 'enable_selected_only' && empty($selectedLookup)) {
+            throw ValidationException::withMessages([
+                'selected_rules' => 'اختر قاعدة أتمتة واحدة على الأقل لتفعيل المختار فقط.',
+            ]);
+        }
+
+        $enabledCount = 0;
+        $disabledCount = 0;
+
+        DB::transaction(function () use ($mode, $selectedLookup, &$enabledCount, &$disabledCount): void {
+            // Mandatory rules are always protected and active
+            AutomationRule::where('is_mandatory', true)->update(['is_enabled' => true]);
+
+            $optionalRules = AutomationRule::where('is_mandatory', false)->get();
+            foreach ($optionalRules as $rule) {
+                $shouldEnable = match ($mode) {
+                    'enable_all' => true,
+                    'disable_all_optional' => false,
+                    'enable_selected_only' => in_array((int) $rule->id, $selectedLookup, true),
+                };
+
+                $rule->forceFill(['is_enabled' => $shouldEnable])->save();
+                if ($shouldEnable) {
+                    $enabledCount++;
+                } else {
+                    $disabledCount++;
+                }
+            }
+        });
+
+        $this->audit->log('automation.bulk_updated', $actor, null, $reason, [], [
+            'mode' => $mode,
+            'selected_ids' => $selectedLookup,
+            'enabled_optional' => $enabledCount,
+            'disabled_optional' => $disabledCount,
+        ]);
+
+        return [
+            'mode' => $mode,
+            'enabled_count' => $enabledCount,
+            'disabled_count' => $disabledCount,
+        ];
+    }
+
+    /**
      * Execute real operational automation rules instead of static placeholders (Spec §72 & §82).
      *
      * @return array<string, mixed>
      */
     public function executeAutomationRule(AutomationRule $rule, User $actor): array
     {
+        if (! $rule->is_enabled && ! $rule->is_mandatory) {
+            throw ValidationException::withMessages([
+                'rule' => "القاعدة ({$rule->name_ar}) معطّلة حالياً — قم بتفعيلها أولاً لتشغيلها.",
+            ]);
+        }
+
         $notifications = app(NotificationService::class);
         $summary = ['mode' => 'manual', 'rule_key' => $rule->rule_key, 'affected' => 0];
 
@@ -210,8 +324,36 @@ class OpsBackupAndMigrationService
                 ->count();
             $summary['affected'] = $ending;
             $summary['message'] = $ending > 0 ? 'الموسم النشط يقترب من نهايته — يرجى مراجعة قائمة الإغلاق.' : 'الموسم ما زال ضمن الإطار الزمني.';
+        } elseif ($rule->rule_key === 'task_unconfirmed') {
+            $unconfirmed = OperationalTask::whereIn('status', ['pending_acceptance', 'assigned'])->count();
+            $summary['affected'] = $unconfirmed;
+            $summary['message'] = "يوجد {$unconfirmed} تكليف بانتظار التأكيد.";
+        } elseif ($rule->rule_key === 'prep_overdue') {
+            $overduePrep = OperationalTask::whereIn('status', ['pending_acceptance', 'assigned', 'in_progress'])
+                ->whereNotNull('prep_deadline_at')
+                ->where('prep_deadline_at', '<', now())
+                ->count();
+            $summary['affected'] = $overduePrep;
+            $summary['message'] = "تم رصد {$overduePrep} مهمة تحضير متأخرة عن الموعد المحدد.";
+        } elseif ($rule->rule_key === 'consent_missing') {
+            $pendingConsents = ConsentRecord::where('status', 'pending')->count();
+            $summary['affected'] = $pendingConsents;
+            $summary['message'] = "يوجد {$pendingConsents} موافقة ولي أمر قيد الانتظار.";
+        } elseif ($rule->rule_key === 'consecutive_absences') {
+            $openFollowups = AbsenceFollowup::where('status', 'open')->count();
+            $summary['affected'] = $openFollowups;
+            $summary['message'] = "يوجد {$openFollowups} حالة متابعة غياب متكرر مفتوحة حالياً.";
+        } elseif ($rule->rule_key === 'backup_failed') {
+            $failedBackups = SystemBackup::where('status', '!=', 'verified')->count();
+            $summary['affected'] = $failedBackups;
+            $summary['message'] = $failedBackups > 0 ? "تم رصد {$failedBackups} نسخة احتياطية بحاجة للمراجعة." : 'جميع النسخ الاحتياطية سليمة ومحققة.';
+        } elseif ($rule->rule_key === 'scheduled_job_failed') {
+            $failedJobs = ScheduledJobRun::where('status', 'failed')->count();
+            $openIncidents = SystemIncident::where('status', 'open')->count();
+            $summary['affected'] = $failedJobs + $openIncidents;
+            $summary['message'] = "مهام مجدولة متعثرة: {$failedJobs} | حوادث مفتوحة: {$openIncidents}.";
         } else {
-            $summary['message'] = 'تم تنفيذ الفحص المرجعي للقاعدة بنجاح.';
+            $summary['message'] = 'قاعدة حدثية لحظية (Event Hook) جاهزة ومفعّلة — تُنفّذ تلقائياً فور وقوع الحدث المرتبط بها.';
         }
 
         $execution = $rule->executions()->create([

@@ -509,7 +509,8 @@ class SuperAdminController extends Controller
             'incidents' => SystemIncident::where('status', 'open')->latest()->limit(10)->get(),
             'resolvedIncidents' => SystemIncident::where('status', 'resolved')->latest('resolved_at')->limit(5)->get(),
             'scheduledRuns' => ScheduledJobRun::latest()->limit(10)->get(),
-            'automations' => AutomationRule::with('executions')->orderBy('rule_key')->get(),
+            'automations' => AutomationRule::with('executions')->orderByDesc('is_mandatory')->orderByDesc('is_enabled')->orderBy('rule_key')->get(),
+            'automationCapabilities' => OpsBackupAndMigrationService::automationRuleCapabilities(),
             'audits' => AuditLog::with('actor')->latest('occurred_at')->limit(40)->get(),
             'devices' => AttendanceDevice::with(['venue', 'responsiblePerson'])->orderBy('name_ar')->get(),
             'venues' => Venue::orderBy('name_ar')->get(),
@@ -695,8 +696,64 @@ class SuperAdminController extends Controller
 
     public function runAutomation(Request $request, AutomationRule $rule): RedirectResponse
     {
-        $summary = $this->ops->executeAutomationRule($rule, $request->user());
+        try {
+            $summary = $this->ops->executeAutomationRule($rule, $request->user());
+        } catch (ValidationException $e) {
+            return back()->withErrors($e->errors());
+        }
 
         return back()->with('status', $summary['message'] ?? "تم تنفيذ فحص قاعدة الأتمتة ({$rule->name_ar}).");
+    }
+
+    public function toggleAutomation(Request $request, AutomationRule $rule): RedirectResponse
+    {
+        $validated = $request->validate([
+            'enabled' => ['required', 'boolean'],
+            'reason' => ['nullable', 'string', 'max:300'],
+        ]);
+
+        try {
+            $updated = $this->ops->toggleAutomationRule(
+                $rule,
+                (bool) $validated['enabled'],
+                $request->user(),
+                $validated['reason'] ?? null
+            );
+        } catch (ValidationException $e) {
+            return back()->withErrors($e->errors());
+        }
+
+        return back()->with('status', $updated->is_enabled
+            ? "تم تفعيل قاعدة الأتمتة ({$updated->name_ar})."
+            : "تم تعطيل قاعدة الأتمتة ({$updated->name_ar}) مؤقتاً.");
+    }
+
+    public function bulkAutomations(Request $request): RedirectResponse
+    {
+        $validated = $request->validate([
+            'mode' => ['required', Rule::in(['enable_all', 'enable_selected_only', 'disable_all_optional'])],
+            'selected_rules' => ['nullable', 'array'],
+            'selected_rules.*' => ['integer'],
+            'reason' => ['nullable', 'string', 'max:300'],
+        ]);
+
+        try {
+            $res = $this->ops->bulkToggleAutomations(
+                $validated['mode'],
+                $request->user(),
+                $validated['selected_rules'] ?? [],
+                $validated['reason'] ?? null
+            );
+        } catch (ValidationException $e) {
+            return back()->withErrors($e->errors());
+        }
+
+        $msg = match ($res['mode']) {
+            'enable_all' => "تم تفعيل جميع قواعد الأتمتة الاختيارية ({$res['enabled_count']}) مع القواعد الإلزامية.",
+            'disable_all_optional' => "تم تعطيل جميع القواعد الاختيارية ({$res['disabled_count']}) مع بقاء القواعد الإلزامية مفعّلة (§72).",
+            default => "تم تفعيل القواعد المختارة فقط ({$res['enabled_count']} اختيارية + القواعد الإلزامية، وتوقفت {$res['disabled_count']} قواعد).",
+        };
+
+        return back()->with('status', $msg);
     }
 }
