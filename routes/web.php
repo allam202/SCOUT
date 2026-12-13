@@ -18,6 +18,7 @@ use Illuminate\Support\Facades\Route;
 
 // First-run Setup Wizard (Clean initialization without fake real data)
 Route::get('/setup', [SetupController::class, 'show'])->name('setup.show');
+Route::post('/setup/test-db', [SetupController::class, 'testDatabase'])->name('setup.test-db');
 Route::post('/setup', [SetupController::class, 'store'])->name('setup.store');
 
 // Public Showcase & Onboarding

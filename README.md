@@ -267,7 +267,7 @@ npm run build
 │   │   ├── Controllers/             # متحكمات التهيئة، البوابات الـ 5، والمساحات الـ 10 والتنظيم والتربية والميدان
 │   │   └── Middleware/              # بوابة التهيئة، الصيانة ومعاينة الدور، نشاط الحساب، الميزات، البوابات
 │   ├── Models/                      # نماذج Eloquent لجميع الجداول والعلاقات
-│   └── Services/                    # 14 خدمة مجالية تشمل WhatsCRM API وQR Code والنسخ الاحتياطي
+│   └── Services/                    # 15 خدمة مجالية تشمل المثبّت الحقيقي، WhatsCRM، QR، والنسخ الاحتياطي
 ├── database/migrations/             # 8 ترحيلات شاملة متوافقة مع MySQL و SQLite
 ├── public/assets/ui/                # خلفيات وخطوط وأيقونات حزم Liquid Glass
 ├── resources/
@@ -278,7 +278,7 @@ npm run build
 │   │   ├── ummah-glass.js           # تفاعلات القوائم و⌘K والماسح الحي والاختيار الجماعي للميزات والأتمتة
 │   │   └── lamp-login-v5.js         # فيزياء سلسلة السحب (Verlet) وطيات المصباح والصوت والغبار
 │   └── views/                       # قوالب Blade ومكونات Glass لجميع البوابات وصفحات الطباعة والمعسكرات
-├── routes/web.php                   # مسارات المنظومة (إجمالي 257 مساراً مسجلاً في التطبيق)
+├── routes/web.php                   # مسارات المنظومة (إجمالي 258 مساراً مسجلاً في التطبيق)
 └── tests/Feature/                   # حزم اختبارات القبول والأمان الشاملة (Pest)
 ```
 
@@ -294,6 +294,16 @@ npm run build
 ---
 
 ## سجل الإصدارات والتحديثات (Changelog / Release History)
+
+### `v2.0.0` — مثبّت الاستضافة وcPanel الحقيقي (فحص الصلاحيات، قاعدة البيانات، بناء المخطط، وحزمة التثبيت ZIP) (2026-12-13)
+- **خدمة التثبيت والفحص المسبق ([SystemInstallerService.php](app/Services/SystemInstallerService.php)، [SetupController.php](app/Http/Controllers/SetupController.php)، و[wizard.blade.php](resources/views/setup/wizard.blade.php))**:
+  - **فحص جاهزية السيرفر (`runPreflightChecks`)**: التحقق التلقائي من إصدار PHP (`8.2+`)، إضافات الخادم (`pdo`, `pdo_mysql`, `pdo_sqlite`, `mbstring`, `openssl`, `gd`, `curl`, `zip`, `fileinfo`, إلخ)، صلاحيات الكتابة للمجلدات الحرجة (`.env`, `storage/`, `storage/framework/*`, `storage/logs/`, `bootstrap/cache/`)، وتوفر أصول Vite المبنية.
+  - **تهيئة قاعدة البيانات وبناء الجداول تلقائياً**: إدخال بيانات الاتصال (`MySQL / MariaDB` أو `SQLite`) مع زر **اختبار الاتصال الحي قبل البناء (`POST /setup/test-db`)** عبر `PDO` مباشرة، ثم الكتابة الآمنة في `.env` (مع توليد `APP_KEY` تلقائياً والهروب السليم لكلمات المرور الخاصة)، وتبديل الاتصال في نفس الطلب، وتنفيذ `php artisan migrate --force` لبناء كامل الـ Schema الـ 60+ جدولاً، وربط `storage:link`، وإنشاء حساب المدير الفائق، وختم بصمات الترحيلات `SHA-256`.
+- **حماية الإقلاع قبل التثبيت وتوافق cPanel ([public/index.php](public/index.php)، [.htaccess](.htaccess)، [AppServiceProvider.php](app/Providers/AppServiceProvider.php)، و[SetupAndTemplatesService.php](app/Services/SetupAndTemplatesService.php))**:
+  - توليد تلقائي لملف `.env` مبدئي بمفتاح `APP_KEY` جديد على الاستضافات النظيفة عند أول زيارة للموقع، مع تحويل مؤقت آمن لجلسات التخزين (`file`) قبل وجود جدول `sessions` لمنع أخطاء `500` تماماً، ثم ترقيتها إلى `database` فور انتهاء التثبيت.
+  - إضافة ملف [.htaccess](.htaccess) في الجذر لتمرير الطلبات تلقائياً إلى `public/` مع حماية `.env` و`storage/` و`vendor/` و`.git` من الوصول المباشر على استضافات cPanel.
+- **حزمة النشر النظيفة لأول مرة (`UMMAH-Scout-v2.0.0-cpanel.zip`)**: توليد نسخة ZIP نظيفة جاهزة للرفع وفك الضغط مباشرة على cPanel متضمنةً `vendor/` وأصول `public/build/` دون `.env` محلي أو `node_modules/` أو `public/hot` أو ملفات التطوير.
+- **التحقق والاختبارات**: إضافة اختبارات المثبّت الكاملة في [SetupAndFeatureGovernanceTest.php](tests/Feature/SetupAndFeatureGovernanceTest.php)، واجتياز كامل اختبارات المنصة (`33` اختباراً / `458` تحققاً) عبر Pest 4.
 
 ### `v1.9.0` — منظومة إشعارات SWATLAP WhatsCRM وقوالب الرسائل وOTP واستعادة كلمة المرور (2026-12-13)
 - **دمج عميل SWATLAP WhatsCRM API v1 ومخزن الإعدادات المشفّرة ([SwatlapWhatsCrmClient.php](app/Services/SwatlapWhatsCrmClient.php)، [WhatsAppService.php](app/Services/WhatsAppService.php)، و[services.php](config/services.php))**:

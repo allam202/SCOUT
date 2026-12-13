@@ -28,5 +28,6 @@ _ide_helper.php
 Homestead.json
 Homestead.yaml
 /Scoutv0.0.1.zip
+/*.zip
 /scout.sql
 Thumbs.db

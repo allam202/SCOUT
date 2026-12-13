@@ -19,6 +19,8 @@ use App\Models\UserRole;
 use App\Models\Venue;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Schema;
+use Throwable;
 
 class SetupAndTemplatesService
 {
@@ -30,8 +32,16 @@ class SetupAndTemplatesService
 
     public function isSystemInitialized(): bool
     {
-        return ScoutGroup::where('setup_completed', true)->exists()
-            && User::where('is_super_admin', true)->exists();
+        try {
+            if (! Schema::hasTable('scout_groups') || ! Schema::hasTable('users')) {
+                return false;
+            }
+
+            return ScoutGroup::where('setup_completed', true)->exists()
+                && User::where('is_super_admin', true)->exists();
+        } catch (Throwable) {
+            return false;
+        }
     }
 
     /**

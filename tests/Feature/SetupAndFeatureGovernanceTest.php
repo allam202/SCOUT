@@ -13,7 +13,10 @@ use App\Models\SystemFeature;
 use App\Models\Unit;
 use App\Services\FeatureRegistryService;
 use App\Services\SetupAndTemplatesService;
+use App\Services\SystemInstallerService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Validation\ValidationException;
 
 uses(RefreshDatabase::class);
@@ -272,4 +275,88 @@ test('super admin features page supports bulk enable all, enable selected only w
     expect(SystemFeature::where('code', 'M28')->firstOrFail()->status)->toBe(FeatureStatus::PhasingOut);
     expect($registry->isEnabled('M01'))->toBeTrue();
     expect($registry->isEnabled('CORE'))->toBeTrue();
+});
+
+test('cpanel installer runs preflight checks, validates db credentials, writes escaped .env, and migrates full schema cleanly', function (): void {
+    $installer = app(SystemInstallerService::class);
+    $preflight = $installer->runPreflightChecks();
+
+    expect($preflight['php']['passed'])->toBeTrue();
+    expect($preflight['all_required_passed'])->toBeTrue();
+
+    // Setup UI shows server preflight checks & database fields
+    $this->get(route('setup.show'))
+        ->assertOk()
+        ->assertSee('فحص متطلبات السيرفر وصلاحيات المجلدات')
+        ->assertSee('setup-db-driver')
+        ->assertSee('setup-test-db-btn');
+
+    // Invalid MySQL credentials fail cleanly over AJAX JSON
+    $this->postJson(route('setup.test-db'), [
+        'db_connection' => 'mysql',
+        'db_host' => '127.0.0.1',
+        'db_port' => '3306',
+        'db_database' => '',
+        'db_username' => '',
+    ])->assertStatus(422)->assertJson(['ok' => false]);
+
+    $tempDir = storage_path('framework/testing/installer_'.uniqid());
+    @mkdir($tempDir, 0775, true);
+    $tempEnv = $tempDir.'/.env';
+    $tempSqlite = $tempDir.'/fresh_cpanel.sqlite';
+    $originalDefault = config('database.default');
+    $originalSqliteDb = config('database.connections.sqlite.database');
+
+    try {
+        // Test SQLite DB test endpoint cleanly
+        $this->postJson(route('setup.test-db'), [
+            'db_connection' => 'sqlite',
+            'db_database' => $tempSqlite,
+        ])->assertOk()->assertJson(['ok' => true]);
+
+        // Test .env writing with special characters in DB_PASSWORD
+        $installer->writeEnvironmentFile([
+            'APP_URL' => 'https://scout.swatlap.com',
+            'DB_CONNECTION' => 'mysql',
+            'DB_HOST' => 'localhost',
+            'DB_DATABASE' => 'swatlap_scout',
+            'DB_USERNAME' => 'swatlap_admin',
+            'DB_PASSWORD' => 'P@ss #with space$',
+        ], $tempEnv);
+
+        $written = (string) file_get_contents($tempEnv);
+        expect($written)->toContain('APP_KEY=base64:');
+        expect($written)->toContain('APP_URL=https://scout.swatlap.com');
+        expect($written)->toContain('DB_PASSWORD="P@ss #with space$"');
+
+        // Run full database migration & schema verification on isolated temp SQLite connection
+        $migResult = $installer->installDatabaseAndMigrate([
+            'db_connection' => 'sqlite',
+            'db_database' => $tempSqlite,
+        ], 'https://scout.swatlap.com', $tempEnv, true, 'installer_probe');
+
+        expect($migResult['tables_created'])->toBeGreaterThan(50);
+        expect(Schema::connection('installer_probe')->hasTable('users'))->toBeTrue();
+        expect(Schema::connection('installer_probe')->hasTable('scout_groups'))->toBeTrue();
+        expect(Schema::connection('installer_probe')->hasTable('whatsapp_otps'))->toBeTrue();
+
+        DB::purge('installer_probe');
+
+        // Initialize system on freshly migrated schema
+        $init = app(SetupAndTemplatesService::class)->initializeSystem([
+            'group_name_ar' => 'مجموعة المثبت الحقيقي',
+            'super_admin_name' => 'أدمن التثبيت',
+            'super_admin_email' => 'installer@swatlap.com',
+            'super_admin_password' => 'StrongPass123!',
+            'operating_profile' => 'full_suite',
+            'apply_optional_templates' => true,
+        ]);
+
+        expect($init['super_admin']->is_super_admin)->toBeTrue();
+        expect(app(SetupAndTemplatesService::class)->isSystemInitialized())->toBeTrue();
+    } finally {
+        @unlink($tempEnv);
+        @unlink($tempSqlite);
+        @rmdir($tempDir);
+    }
 });
