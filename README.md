@@ -278,7 +278,7 @@ npm run build
 │   │   ├── ummah-glass.js           # تفاعلات القوائم و⌘K والماسح الحي والاختيار الجماعي للميزات والأتمتة
 │   │   └── lamp-login-v5.js         # فيزياء سلسلة السحب (Verlet) وطيات المصباح والصوت والغبار
 │   └── views/                       # قوالب Blade ومكونات Glass لجميع البوابات وصفحات الطباعة والمعسكرات
-├── routes/web.php                   # مسارات المنظومة (إجمالي 258 مساراً مسجلاً في التطبيق)
+├── routes/web.php                   # مسارات المنظومة (إجمالي 260 مساراً مسجلاً في التطبيق)
 └── tests/Feature/                   # حزم اختبارات القبول والأمان الشاملة (Pest)
 ```
 
@@ -294,6 +294,13 @@ npm run build
 ---
 
 ## سجل الإصدارات والتحديثات (Changelog / Release History)
+
+### `v2.0.1` — صفحة ماسح وفحص البطاقات التفاعلي على `/cards/decode-qr` وتقييد مسارات `{card}` (2026-12-20)
+- **إصلاح خطأ `405 Method Not Allowed` وتوفير واجهة فحص البطاقات ([routes/web.php](routes/web.php)، [ScoutCardController.php](app/Http/Controllers/ScoutCardController.php)، و[scanner.blade.php](resources/views/cards/scanner.blade.php))**:
+  - إضافة المسار `GET /cards/decode-qr` (`cards.scanner`) لعرض شاشة تفاعلية لفحص بطاقات `QR` و`NFC` و`USB` مع الوصول السريع لجلسات الحضور المفتوحة بدلاً من رمي خطأ `405`.
+  - إضافة نقطة الفحص `POST /cards/lookup` (`cards.lookup`) للتحقق الفوري من حالة البطاقة (نشطة / غير نشطة / مفقودة مع تنبيه أمني فوري `lost_alarm`).
+  - تقييد جميع مسارات `{card}` بـ `->whereNumber('card')` لمنع تداخل `DELETE /cards/{card}` مع المسارات النصية مثل `/cards/decode-qr`.
+- **التحقق والاختبارات**: إضافة اختبارات `GET /cards/decode-qr` و`POST /cards/lookup` في [CardsQrNfcAndAttendanceControlsTest.php](tests/Feature/CardsQrNfcAndAttendanceControlsTest.php)، واجتياز كامل اختبارات المنصة (`33` اختباراً / `466` تحققاً) عبر Pest 4.
 
 ### `v2.0.0` — مثبّت الاستضافة وcPanel الحقيقي (فحص الصلاحيات، قاعدة البيانات، بناء المخطط، وحزمة التثبيت ZIP) (2026-12-13)
 - **خدمة التثبيت والفحص المسبق ([SystemInstallerService.php](app/Services/SystemInstallerService.php)، [SetupController.php](app/Http/Controllers/SetupController.php)، و[wizard.blade.php](resources/views/setup/wizard.blade.php))**:

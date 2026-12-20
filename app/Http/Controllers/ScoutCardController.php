@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Enums\CardStatus;
 use App\Enums\RoleKey;
+use App\Models\AttendanceSession;
 use App\Models\Person;
 use App\Models\ScoutCard;
 use App\Services\AuthorizationScopeService;
@@ -14,6 +15,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
+use Illuminate\View\View;
 
 class ScoutCardController extends Controller
 {
@@ -23,6 +25,73 @@ class ScoutCardController extends Controller
         private AuthorizationScopeService $authz,
         private QrCodeService $qr,
     ) {}
+
+    public function showScanner(Request $request): View
+    {
+        $unitIds = $this->authz->authorizedUnitIds($request->user());
+        $openSessions = AttendanceSession::with('meeting.unit')
+            ->where('status', 'open')
+            ->whereHas('meeting', fn ($q) => $q->whereIn('unit_id', $unitIds))
+            ->latest('opens_at')
+            ->limit(10)
+            ->get();
+
+        return view('cards.scanner', [
+            'openSessions' => $openSessions,
+            'features' => $this->features,
+        ]);
+    }
+
+    public function lookupCard(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'method' => ['required', 'in:qr,nfc'],
+            'card_identifier' => ['required', 'string', 'max:120'],
+        ]);
+
+        $raw = trim($validated['card_identifier']);
+        $card = $validated['method'] === 'qr'
+            ? (str_starts_with($raw, 'NFC-ONLY-') ? null : ScoutCard::with(['person.currentMembership.unit', 'person.user'])->where('qr_token', $raw)->first())
+            : ScoutCard::with(['person.currentMembership.unit', 'person.user'])->where('nfc_uid', strtoupper($raw))->first();
+
+        if (! $card) {
+            return response()->json([
+                'accepted' => false,
+                'alert_level' => 'error',
+                'message' => 'لم يتم العثور على بطاقة مسجلة بهذا المعرّف ('.$raw.').',
+            ], 422);
+        }
+
+        $ownerName = $card->person?->full_name_ar ?? 'غير مرتبط';
+        $unitName = $card->person?->currentMembership?->unit?->name_ar ?? 'بدون وحدة';
+        $statusVal = $card->status instanceof CardStatus ? $card->status->value : (string) $card->status;
+
+        if ($statusVal === CardStatus::Lost->value) {
+            return response()->json([
+                'accepted' => false,
+                'outcome' => 'rejected_lost_card',
+                'alert_level' => 'lost_alarm',
+                'message' => "🚨 تنبيه أمني: البطاقة ({$card->card_number}) الخاصة بـ ({$ownerName}) مُبلّغ عن فقدانها!",
+                'person_id' => $card->person_id,
+            ]);
+        }
+
+        if ($statusVal !== CardStatus::Active->value) {
+            return response()->json([
+                'accepted' => false,
+                'alert_level' => 'warn',
+                'message' => "⚠️ البطاقة ({$card->card_number}) لـ ({$ownerName}) غير نشطة حالياً ({$statusVal}).",
+                'person_id' => $card->person_id,
+            ]);
+        }
+
+        return response()->json([
+            'accepted' => true,
+            'alert_level' => 'ok',
+            'message' => "✓ بطاقة صالحة ونشطة: {$ownerName} ({$card->card_number}) — {$unitName}",
+            'person_id' => $card->person_id,
+        ]);
+    }
 
     public function decodeQrImage(Request $request): JsonResponse
     {

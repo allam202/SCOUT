@@ -68,13 +68,15 @@ Route::middleware(['auth', 'active.user'])->group(function (): void {
     Route::post('/camps/{camp}/close', [FieldOpsController::class, 'closeCamp'])->middleware('feature:M22')->name('camps.close');
 
     Route::get('/finance/transactions/{transaction}/receipt', [FieldOpsController::class, 'printTransactionReceipt'])->middleware('feature:M27')->name('finance.transactions.receipt');
-    Route::get('/cards/{card}/print', [EducationHubController::class, 'printCard'])->name('cards.print');
+    Route::get('/cards/{card}/print', [EducationHubController::class, 'printCard'])->whereNumber('card')->name('cards.print');
+    Route::get('/cards/decode-qr', [ScoutCardController::class, 'showScanner'])->name('cards.scanner');
     Route::post('/cards/decode-qr', [ScoutCardController::class, 'decodeQrImage'])->name('cards.decode-qr');
+    Route::post('/cards/lookup', [ScoutCardController::class, 'lookupCard'])->middleware('feature:M04')->name('cards.lookup');
     Route::post('/people/{person}/cards/manage', [ScoutCardController::class, 'issueForPerson'])->middleware('feature:M04')->name('cards.issue-person');
-    Route::post('/cards/{card}/identifiers', [ScoutCardController::class, 'updateIdentifiers'])->middleware('feature:M04')->name('cards.identifiers');
-    Route::post('/cards/{card}/suspend-manage', [ScoutCardController::class, 'suspend'])->middleware('feature:M04')->name('cards.suspend-manage');
-    Route::post('/cards/{card}/reactivate', [ScoutCardController::class, 'reactivate'])->middleware('feature:M04')->name('cards.reactivate');
-    Route::delete('/cards/{card}', [ScoutCardController::class, 'destroy'])->middleware('feature:M04')->name('cards.destroy');
+    Route::post('/cards/{card}/identifiers', [ScoutCardController::class, 'updateIdentifiers'])->whereNumber('card')->middleware('feature:M04')->name('cards.identifiers');
+    Route::post('/cards/{card}/suspend-manage', [ScoutCardController::class, 'suspend'])->whereNumber('card')->middleware('feature:M04')->name('cards.suspend-manage');
+    Route::post('/cards/{card}/reactivate', [ScoutCardController::class, 'reactivate'])->whereNumber('card')->middleware('feature:M04')->name('cards.reactivate');
+    Route::delete('/cards/{card}', [ScoutCardController::class, 'destroy'])->whereNumber('card')->middleware('feature:M04')->name('cards.destroy');
     Route::get('/education/templates', [EducationHubController::class, 'templates'])->middleware('feature:M13')->name('education.templates');
     Route::post('/education/templates', [EducationHubController::class, 'storeTemplate'])->middleware('feature:M13')->name('education.templates.store');
     Route::post('/education/templates/{template}/approve', [EducationHubController::class, 'approveTemplate'])->middleware('feature:M13')->name('education.templates.approve');

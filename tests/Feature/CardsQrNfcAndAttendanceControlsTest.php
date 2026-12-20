@@ -386,4 +386,33 @@ test('non-privileged unit leader cannot manage cards of another unit and qr deco
         ->postJson(route('cards.decode-qr'), ['image' => $blankPng])
         ->assertOk()
         ->assertJson(['found' => false, 'code' => null]);
+
+    // GET /cards/decode-qr opens the interactive scanner console cleanly instead of 405
+    $this->actingAs($env['admin'])
+        ->get('/cards/decode-qr')
+        ->assertOk()
+        ->assertSee('ماسح وفحص البطاقات الكشفية (QR / NFC)');
+
+    // Card lookup endpoint verifies active & lost cards cleanly
+    $this->actingAs($env['admin'])->post(route('cards.issue-person', $scoutB), [
+        'mode' => 'both',
+        'template_style' => 'obsidian',
+        'qr_token' => 'QR-LOOKUP-55',
+        'nfc_uid' => '55:66:77:88',
+    ])->assertRedirect();
+
+    $this->actingAs($env['admin'])
+        ->postJson(route('cards.lookup'), ['method' => 'qr', 'card_identifier' => 'QR-LOOKUP-55'])
+        ->assertOk()
+        ->assertJson(['accepted' => true, 'alert_level' => 'ok']);
+
+    $card = $scoutB->scoutCards()->where('qr_token', 'QR-LOOKUP-55')->firstOrFail();
+    $this->actingAs($env['admin'])
+        ->post(route('cards.suspend-manage', $card), ['status' => 'lost', 'reason' => 'فقدت'])
+        ->assertRedirect();
+
+    $this->actingAs($env['admin'])
+        ->postJson(route('cards.lookup'), ['method' => 'nfc', 'card_identifier' => '55:66:77:88'])
+        ->assertOk()
+        ->assertJson(['accepted' => false, 'alert_level' => 'lost_alarm']);
 });
